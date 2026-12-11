@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "ScreenTime Portal Companion",
+  "version": "1.1.0",
+  "description": "Reports active website hostnames to ScreenTime Portal and enforces website, allowlist/blocklist, and YouTube Shorts rules.",
+  "permissions": [
+    "tabs",
+    "alarms",
+    "storage",
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8787/*",
+    "http://localhost:8787/*",
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://youtube.com/*",
+        "https://m.youtube.com/*",
+        "https://www.instagram.com/*",
+        "https://instagram.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "ScreenTime Portal"
+  }
+}

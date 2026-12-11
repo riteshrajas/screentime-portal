@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Site Restricted · ScreenTime Portal</title>
+  <link rel="stylesheet" href="blocked.css" />
+</head>
+<body>
+  <main class="shell">
+    <section class="card" aria-labelledby="blocked-heading">
+      <div class="eyebrow">
+        <span class="dot" aria-hidden="true"></span>
+        <span>ScreenTime Portal</span>
+      </div>
+
+      <h1 id="blocked-heading" class="heading">This page is restricted</h1>
+      <p id="blocked-reason" class="reason">
+        Access to this website is currently restricted by your ScreenTime Portal rules.
+      </p>
+
+      <div class="meta-grid">
+        <div class="meta-item">
+          <span class="meta-label">Website</span>
+          <span id="blocked-domain" class="meta-value mono">--</span>
+        </div>
+        <div class="meta-item">
+          <span class="meta-label">Active Rule</span>
+          <span id="blocked-rule" class="meta-value">--</span>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="home-btn" class="btn btn-primary" type="button" hidden>
+          Back to YouTube
+        </button>
+        <button id="back-btn" class="btn btn-secondary" type="button">
+          Go Back
+        </button>
+        <button id="portal-btn" class="btn btn-secondary" type="button">
+          Open ScreenTime Portal
+        </button>
+      </div>
+
+      <p class="footer-note">
+        Rules can be updated anytime from your local or Tailscale ScreenTime Portal dashboard.
+      </p>
+    </section>
+  </main>
+
+  <script src="blocked.js"></script>
+</body>
+</html>

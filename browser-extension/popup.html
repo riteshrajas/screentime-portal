@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ScreenTime Portal</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="popup">
+    <header class="header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">ST</span>
+        <div>
+          <h1 class="title">ScreenTime Portal</h1>
+          <p class="subtitle">Browser Companion</p>
+        </div>
+      </div>
+      <span id="status-badge" class="badge badge-checking">Checking...</span>
+    </header>
+
+    <section class="card" aria-live="polite">
+      <div class="row">
+        <span class="label">Tracked Website</span>
+        <span id="tracked-domain" class="value mono">--</span>
+      </div>
+      <div class="row">
+        <span class="label">Active Desktop App</span>
+        <span id="current-app" class="value">--</span>
+      </div>
+      <div class="row">
+        <span class="label">Connection</span>
+        <span id="wifi-status" class="value">--</span>
+      </div>
+      <div class="row">
+        <span class="label">Last Heartbeat</span>
+        <span id="last-heartbeat" class="value muted">--</span>
+      </div>
+    </section>
+
+    <section class="card" aria-label="Active Restrictions">
+      <div class="section-head">Active Restrictions</div>
+      <div class="row">
+        <span class="label">YouTube Shorts</span>
+        <span id="shorts-status" class="pill pill-neutral">--</span>
+      </div>
+      <div class="row">
+        <span class="label">Website Filter</span>
+        <span id="website-rules-summary" class="value">--</span>
+      </div>
+      <div class="row">
+        <span class="label">App Limits</span>
+        <span id="app-limits-summary" class="value muted">--</span>
+      </div>
+    </section>
+
+    <p id="status-note" class="note">
+      Sends only the active website domain (never full URLs or keystrokes) to the local tracker.
+    </p>
+
+    <footer class="actions">
+      <button id="open-portal-btn" class="btn btn-primary" type="button">
+        Open Portal
+      </button>
+      <button id="refresh-btn" class="btn btn-secondary" type="button" title="Refresh status">
+        Refresh
+      </button>
+    </footer>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>
