@@ -17,6 +17,7 @@ import (
 	"time"
 
 	browserext "screentime-portal/browser-extension"
+	"screentime-portal/internal/aislist"
 	"screentime-portal/internal/config"
 	"screentime-portal/internal/installer"
 	"screentime-portal/internal/model"
@@ -107,8 +108,12 @@ func main() {
 	}
 
 	if strings.TrimSpace(*applyUpdateTarget) != "" {
-		if err := updater.ApplyUpdateFromHelper(exePath, strings.TrimSpace(*applyUpdateTarget)); err != nil {
+		targetExe := strings.TrimSpace(*applyUpdateTarget)
+		if err := updater.ApplyUpdateFromHelper(exePath, targetExe); err != nil {
 			log.Fatalf("apply-update failed: %v", err)
+		}
+		if targetDir := filepath.Dir(targetExe); targetDir != "" {
+			_ = installer.ExtractExtensionFS(browserext.FS, filepath.Join(targetDir, "browser-extension"))
 		}
 		return
 	}
@@ -197,6 +202,11 @@ func main() {
 		log.Fatalf("failed to initialize rules manager: %v", err)
 	}
 
+	aisMgr, err := aislist.NewManager(*dataDir)
+	if err != nil {
+		log.Fatalf("failed to initialize aislist manager: %v", err)
+	}
+
 	installedInPF := installer.IsInstalledInProgramFiles(exePath)
 	installDir := exeDir
 	if installedInPF {
@@ -275,6 +285,7 @@ func main() {
 
 	go tr.Start(ctx)
 	go upd.StartLoop(ctx)
+	go aisMgr.StartLoop(ctx, rm.IsYouTubeAISlopEnabled)
 
 	srv := server.New(server.Config{
 		Port:                    *port,
@@ -286,6 +297,7 @@ func main() {
 		ConfigDir:               cfgDir,
 		Settings:                settings,
 		Rules:                   rm,
+		AISList:                 aisMgr,
 		Updater:                 upd,
 	}, st, tr, web.FS)
 

@@ -310,6 +310,40 @@
               </span>
             </div>
 
+            <div class="aislist-card">
+              <div class="restriction-toggle-card">
+                <div class="restriction-copy">
+                  <label class="restriction-title" for="toggle-youtube-aislop">Hide AI-Slop YouTube Channels (AiSList)</label>
+                  <p class="restriction-desc">Hides feed cards &amp; recommendations from community-flagged AI channels on YouTube (no page redirects)</p>
+                </div>
+                <span class="switch-control">
+                  <input type="checkbox" id="toggle-youtube-aislop" class="switch-input" role="switch">
+                  <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+                </span>
+              </div>
+
+              <div class="aislist-subpanel" id="aislist-details">
+                <div class="aislist-sync-row">
+                  <span id="aislist-status-text" class="aislist-status-text">Checking AiSList blocklist…</span>
+                  <button id="btn-refresh-aislist" class="btn-subtle btn-xs" type="button">Refresh List</button>
+                </div>
+
+                <form id="aislist-exempt-form" class="aislist-exempt-form" novalidate>
+                  <input
+                    id="input-aislist-exempt"
+                    class="text-input"
+                    type="text"
+                    placeholder="Keep human creator visible (e.g. @raywilliamjohnson)"
+                    aria-label="Exempt YouTube channel handle or ID"
+                    autocomplete="off"
+                  >
+                  <button id="btn-add-aislist-exempt" class="btn-subtle btn-xs" type="submit">Keep Visible</button>
+                </form>
+
+                <div id="aislist-exempt-list" class="domain-chips" aria-live="polite"></div>
+              </div>
+            </div>
+
             <form id="path-rule-form" class="path-rule-form" novalidate>
               <div class="path-rule-grid">
                 <input id="input-path-label" class="text-input" type="text" placeholder="Label (e.g. Reddit Popular)" aria-label="Custom path rule label" autocomplete="off">
@@ -442,7 +476,7 @@
             <p class="panel-subtitle">Installed version, folder location, and automatic release updates</p>
           </div>
           <div class="settings-meta-pills">
-            <span id="settings-version" class="device-badge">v1.1.0</span>
+            <span id="settings-version" class="device-badge">v1.1.1</span>
             <span id="update-status-badge" class="status-pill is-muted">Idle</span>
           </div>
         </div>

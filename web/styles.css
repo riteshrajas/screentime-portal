@@ -2010,6 +2010,57 @@ html[data-theme="dark"] .icon-moon {
   line-height: 1.4;
 }
 
+.aislist-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.aislist-subpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.aislist-sync-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.aislist-status-text {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.aislist-status-text.is-error {
+  color: var(--danger-text, #b91c1c);
+}
+
+.aislist-exempt-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.aislist-exempt-form .text-input {
+  flex: 1 1 200px;
+}
+
+.btn-xs {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
 .path-rule-form {
   display: flex;
   flex-direction: column;

@@ -87,6 +87,14 @@
     rulesExtHintText: document.getElementById('rules-ext-hint-text'),
     toggleYoutubeShorts: document.getElementById('toggle-youtube-shorts'),
     toggleInstagramReels: document.getElementById('toggle-instagram-reels'),
+    toggleYoutubeAislop: document.getElementById('toggle-youtube-aislop'),
+    aislistDetails: document.getElementById('aislist-details'),
+    aislistStatusText: document.getElementById('aislist-status-text'),
+    btnRefreshAislist: document.getElementById('btn-refresh-aislist'),
+    aislistExemptForm: document.getElementById('aislist-exempt-form'),
+    inputAislistExempt: document.getElementById('input-aislist-exempt'),
+    btnAddAislistExempt: document.getElementById('btn-add-aislist-exempt'),
+    aislistExemptList: document.getElementById('aislist-exempt-list'),
     pathRuleForm: document.getElementById('path-rule-form'),
     inputPathLabel: document.getElementById('input-path-label'),
     inputPathDomain: document.getElementById('input-path-domain'),
@@ -503,7 +511,7 @@
 
   function formatVersionLabel(ver) {
     const raw = String(ver || '').trim();
-    if (!raw) return 'v1.1.0';
+    if (!raw) return 'v1.1.1';
     return raw.charAt(0).toLowerCase() === 'v' ? raw : 'v' + raw;
   }
 
@@ -1908,6 +1916,13 @@
     els.toggleInstagramReels.checked = reelsBlocked;
     els.toggleInstagramReels.setAttribute('aria-checked', reelsBlocked ? 'true' : 'false');
 
+    const aislopBlocked = Boolean(rules.block_youtube_aislop);
+    if (els.toggleYoutubeAislop) {
+      els.toggleYoutubeAislop.checked = aislopBlocked;
+      els.toggleYoutubeAislop.setAttribute('aria-checked', aislopBlocked ? 'true' : 'false');
+    }
+    renderAiSListSubpanel(rules);
+
     clearChildren(els.urlRulesList);
     if (customRules.length === 0) {
       els.urlRulesList.appendChild(
@@ -1988,11 +2003,68 @@
     );
   }
 
+  function renderAiSListSubpanel(rules) {
+    if (!els.aislistStatusText || !els.aislistExemptList) return;
+    const status = (rules && rules.aislist_status) || null;
+    const parts = [];
+    if (status && typeof status.channel_count === 'number' && status.channel_count > 0) {
+      parts.push(status.channel_count.toLocaleString() + ' channels');
+    }
+    if (status && status.syncing) {
+      parts.push('Syncing from GitHub…');
+    } else if (status && status.source === 'github') {
+      const syncedAt = formatTimestampShort(status.last_synced_at);
+      parts.push(syncedAt ? 'Synced from GitHub · ' + syncedAt : 'Synced from GitHub');
+    } else if (status && status.source === 'bundled') {
+      parts.push('Bundled snapshot (GitHub refresh pending)');
+    } else {
+      parts.push('Ready');
+    }
+    if (status && status.last_error) {
+      parts.push('Last sync failed: ' + status.last_error);
+      els.aislistStatusText.className = 'aislist-status-text is-error';
+    } else {
+      els.aislistStatusText.className = 'aislist-status-text';
+    }
+    els.aislistStatusText.textContent = parts.join(' · ');
+
+    if (els.btnRefreshAislist) {
+      els.btnRefreshAislist.disabled = Boolean(status && status.syncing);
+    }
+
+    clearChildren(els.aislistExemptList);
+    const exempt = Array.isArray(rules && rules.aislist_exempt_channels)
+      ? rules.aislist_exempt_channels
+      : [];
+    if (exempt.length === 0) {
+      els.aislistExemptList.appendChild(
+        createEl('span', 'domain-chips-empty', 'No exempted channels (e.g. @raywilliamjohnson)')
+      );
+      return;
+    }
+    for (let i = 0; i < exempt.length; i++) {
+      const channel = exempt[i];
+      const chip = createEl('span', 'domain-chip is-allowed');
+      chip.appendChild(createEl('span', 'domain-chip-text', channel));
+
+      const removeBtn = createEl('button', 'domain-chip-remove', '×');
+      removeBtn.type = 'button';
+      removeBtn.setAttribute('aria-label', 'Remove exemption for ' + channel);
+      removeBtn.title = 'Remove exemption';
+      removeBtn.addEventListener('click', function () {
+        submitAiSListExemptAction({ action: 'remove', channel: channel }, removeBtn);
+      });
+
+      chip.appendChild(removeBtn);
+      els.aislistExemptList.appendChild(chip);
+    }
+  }
+
   function renderSettingsCard() {
     const s = state.settings;
     const st = state.status;
 
-    const rawVer = (s && s.version) || (st && st.version) || '1.1.0';
+    const rawVer = (s && s.version) || (st && st.version) || '1.1.1';
     els.settingsVersion.textContent = formatVersionLabel(rawVer);
 
     const installDir = (s && s.install_dir) || (st && st.install_dir) || '';
@@ -2123,6 +2195,59 @@
     }
   }
 
+  async function submitAiSListExemptAction(payload, triggerEl) {
+    clearInlineMessage(els.rulesError);
+    if (triggerEl) triggerEl.disabled = true;
+    try {
+      const updated = await apiPostJson('/api/aislist/exempt', payload);
+      applyUpdatedRules(updated);
+      return true;
+    } catch (err) {
+      if (err instanceof AuthRequiredError) {
+        state.pinRequired = true;
+        showPinModal('');
+        return false;
+      }
+      showInlineMessage(
+        els.rulesError,
+        err && err.message ? err.message : 'Unable to update exempted channel.',
+        true
+      );
+      return false;
+    } finally {
+      if (triggerEl) triggerEl.disabled = false;
+    }
+  }
+
+  async function handleRefreshAiSList() {
+    clearInlineMessage(els.rulesError);
+    if (els.btnRefreshAislist) {
+      els.btnRefreshAislist.disabled = true;
+      els.btnRefreshAislist.textContent = 'Refreshing…';
+    }
+    try {
+      const updated = await apiPostJson('/api/aislist/refresh', {});
+      applyUpdatedRules(updated);
+      showInlineMessage(els.rulesError, 'AiSList blocklist refreshed from GitHub.', false);
+    } catch (err) {
+      if (err instanceof AuthRequiredError) {
+        state.pinRequired = true;
+        showPinModal('');
+        return;
+      }
+      showInlineMessage(
+        els.rulesError,
+        err && err.message ? err.message : 'Unable to refresh AiSList from GitHub.',
+        true
+      );
+    } finally {
+      if (els.btnRefreshAislist) {
+        els.btnRefreshAislist.disabled = false;
+        els.btnRefreshAislist.textContent = 'Refresh List';
+      }
+    }
+  }
+
   async function submitAppLimitAction(payload, triggerEl, revertFn) {
     clearInlineMessage(els.appLimitError);
     if (triggerEl) triggerEl.disabled = true;
@@ -2145,6 +2270,59 @@
       return false;
     } finally {
       if (triggerEl) triggerEl.disabled = false;
+    }
+  }
+
+  async function submitAiSListExemptAction(payload, triggerEl) {
+    clearInlineMessage(els.rulesError);
+    if (triggerEl) triggerEl.disabled = true;
+    try {
+      const updated = await apiPostJson('/api/aislist/exempt', payload);
+      applyUpdatedRules(updated);
+      return true;
+    } catch (err) {
+      if (err instanceof AuthRequiredError) {
+        state.pinRequired = true;
+        showPinModal('');
+        return false;
+      }
+      showInlineMessage(
+        els.rulesError,
+        err && err.message ? err.message : 'Unable to update exempted channel.',
+        true
+      );
+      return false;
+    } finally {
+      if (triggerEl) triggerEl.disabled = false;
+    }
+  }
+
+  async function handleRefreshAiSList() {
+    clearInlineMessage(els.rulesError);
+    if (els.btnRefreshAislist) {
+      els.btnRefreshAislist.disabled = true;
+      els.btnRefreshAislist.textContent = 'Refreshing…';
+    }
+    try {
+      const updated = await apiPostJson('/api/aislist/refresh', {});
+      applyUpdatedRules(updated);
+      showInlineMessage(els.rulesError, 'AiSList blocklist refreshed from GitHub.', false);
+    } catch (err) {
+      if (err instanceof AuthRequiredError) {
+        state.pinRequired = true;
+        showPinModal('');
+        return;
+      }
+      showInlineMessage(
+        els.rulesError,
+        err && err.message ? err.message : 'Unable to refresh AiSList from GitHub.',
+        true
+      );
+    } finally {
+      if (els.btnRefreshAislist) {
+        els.btnRefreshAislist.disabled = false;
+        els.btnRefreshAislist.textContent = 'Refresh List';
+      }
     }
   }
 
@@ -2172,6 +2350,59 @@
     }
   }
 
+  async function submitAiSListExemptAction(payload, triggerEl) {
+    clearInlineMessage(els.rulesError);
+    if (triggerEl) triggerEl.disabled = true;
+    try {
+      const updated = await apiPostJson('/api/aislist/exempt', payload);
+      applyUpdatedRules(updated);
+      return true;
+    } catch (err) {
+      if (err instanceof AuthRequiredError) {
+        state.pinRequired = true;
+        showPinModal('');
+        return false;
+      }
+      showInlineMessage(
+        els.rulesError,
+        err && err.message ? err.message : 'Unable to update exempted channel.',
+        true
+      );
+      return false;
+    } finally {
+      if (triggerEl) triggerEl.disabled = false;
+    }
+  }
+
+  async function handleRefreshAiSList() {
+    clearInlineMessage(els.rulesError);
+    if (els.btnRefreshAislist) {
+      els.btnRefreshAislist.disabled = true;
+      els.btnRefreshAislist.textContent = 'Refreshing…';
+    }
+    try {
+      const updated = await apiPostJson('/api/aislist/refresh', {});
+      applyUpdatedRules(updated);
+      showInlineMessage(els.rulesError, 'AiSList blocklist refreshed from GitHub.', false);
+    } catch (err) {
+      if (err instanceof AuthRequiredError) {
+        state.pinRequired = true;
+        showPinModal('');
+        return;
+      }
+      showInlineMessage(
+        els.rulesError,
+        err && err.message ? err.message : 'Unable to refresh AiSList from GitHub.',
+        true
+      );
+    } finally {
+      if (els.btnRefreshAislist) {
+        els.btnRefreshAislist.disabled = false;
+        els.btnRefreshAislist.textContent = 'Refresh List';
+      }
+    }
+  }
+
   async function submitUrlRuleAction(payload, triggerEl, revertFn) {
     clearInlineMessage(els.rulesError);
     if (triggerEl) triggerEl.disabled = true;
@@ -2194,6 +2425,59 @@
       return false;
     } finally {
       if (triggerEl) triggerEl.disabled = false;
+    }
+  }
+
+  async function submitAiSListExemptAction(payload, triggerEl) {
+    clearInlineMessage(els.rulesError);
+    if (triggerEl) triggerEl.disabled = true;
+    try {
+      const updated = await apiPostJson('/api/aislist/exempt', payload);
+      applyUpdatedRules(updated);
+      return true;
+    } catch (err) {
+      if (err instanceof AuthRequiredError) {
+        state.pinRequired = true;
+        showPinModal('');
+        return false;
+      }
+      showInlineMessage(
+        els.rulesError,
+        err && err.message ? err.message : 'Unable to update exempted channel.',
+        true
+      );
+      return false;
+    } finally {
+      if (triggerEl) triggerEl.disabled = false;
+    }
+  }
+
+  async function handleRefreshAiSList() {
+    clearInlineMessage(els.rulesError);
+    if (els.btnRefreshAislist) {
+      els.btnRefreshAislist.disabled = true;
+      els.btnRefreshAislist.textContent = 'Refreshing…';
+    }
+    try {
+      const updated = await apiPostJson('/api/aislist/refresh', {});
+      applyUpdatedRules(updated);
+      showInlineMessage(els.rulesError, 'AiSList blocklist refreshed from GitHub.', false);
+    } catch (err) {
+      if (err instanceof AuthRequiredError) {
+        state.pinRequired = true;
+        showPinModal('');
+        return;
+      }
+      showInlineMessage(
+        els.rulesError,
+        err && err.message ? err.message : 'Unable to refresh AiSList from GitHub.',
+        true
+      );
+    } finally {
+      if (els.btnRefreshAislist) {
+        els.btnRefreshAislist.disabled = false;
+        els.btnRefreshAislist.textContent = 'Refresh List';
+      }
     }
   }
 
@@ -2227,6 +2511,59 @@
       return false;
     } finally {
       if (triggerEl) triggerEl.disabled = false;
+    }
+  }
+
+  async function submitAiSListExemptAction(payload, triggerEl) {
+    clearInlineMessage(els.rulesError);
+    if (triggerEl) triggerEl.disabled = true;
+    try {
+      const updated = await apiPostJson('/api/aislist/exempt', payload);
+      applyUpdatedRules(updated);
+      return true;
+    } catch (err) {
+      if (err instanceof AuthRequiredError) {
+        state.pinRequired = true;
+        showPinModal('');
+        return false;
+      }
+      showInlineMessage(
+        els.rulesError,
+        err && err.message ? err.message : 'Unable to update exempted channel.',
+        true
+      );
+      return false;
+    } finally {
+      if (triggerEl) triggerEl.disabled = false;
+    }
+  }
+
+  async function handleRefreshAiSList() {
+    clearInlineMessage(els.rulesError);
+    if (els.btnRefreshAislist) {
+      els.btnRefreshAislist.disabled = true;
+      els.btnRefreshAislist.textContent = 'Refreshing…';
+    }
+    try {
+      const updated = await apiPostJson('/api/aislist/refresh', {});
+      applyUpdatedRules(updated);
+      showInlineMessage(els.rulesError, 'AiSList blocklist refreshed from GitHub.', false);
+    } catch (err) {
+      if (err instanceof AuthRequiredError) {
+        state.pinRequired = true;
+        showPinModal('');
+        return;
+      }
+      showInlineMessage(
+        els.rulesError,
+        err && err.message ? err.message : 'Unable to refresh AiSList from GitHub.',
+        true
+      );
+    } finally {
+      if (els.btnRefreshAislist) {
+        els.btnRefreshAislist.disabled = false;
+        els.btnRefreshAislist.textContent = 'Refresh List';
+      }
     }
   }
 
@@ -2483,6 +2820,49 @@
         }
       );
     });
+
+    if (els.toggleYoutubeAislop) {
+      els.toggleYoutubeAislop.addEventListener('change', function () {
+        const prev = state.rules ? Boolean(state.rules.block_youtube_aislop) : false;
+        const nextVal = Boolean(els.toggleYoutubeAislop.checked);
+        submitRulesPatch(
+          { block_youtube_aislop: nextVal },
+          els.toggleYoutubeAislop,
+          els.rulesError,
+          function () {
+            els.toggleYoutubeAislop.checked = prev;
+          }
+        );
+      });
+    }
+
+    if (els.btnRefreshAislist) {
+      els.btnRefreshAislist.addEventListener('click', handleRefreshAiSList);
+    }
+
+    if (els.aislistExemptForm) {
+      els.aislistExemptForm.addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        clearInlineMessage(els.rulesError);
+        const rawChannel = String(els.inputAislistExempt.value || '').trim();
+        if (!rawChannel) {
+          showInlineMessage(
+            els.rulesError,
+            'Enter a YouTube @handle, channel ID, or channel URL to keep visible.',
+            true
+          );
+          els.inputAislistExempt.focus();
+          return;
+        }
+        const ok = await submitAiSListExemptAction(
+          { action: 'add', channel: rawChannel },
+          els.btnAddAislistExempt
+        );
+        if (ok) {
+          els.inputAislistExempt.value = '';
+        }
+      });
+    }
 
     els.pathRuleForm.addEventListener('submit', async function (ev) {
       ev.preventDefault();

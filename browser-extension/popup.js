@@ -8,6 +8,7 @@ const currentAppEl = document.getElementById("current-app");
 const wifiStatusEl = document.getElementById("wifi-status");
 const lastHeartbeatEl = document.getElementById("last-heartbeat");
 const shortsStatusEl = document.getElementById("shorts-status");
+const aislopStatusEl = document.getElementById("aislop-status");
 const websiteRulesSummaryEl = document.getElementById("website-rules-summary");
 const appLimitsSummaryEl = document.getElementById("app-limits-summary");
 const statusNoteEl = document.getElementById("status-note");
@@ -97,6 +98,10 @@ function renderRestrictionsSummary(rules) {
   if (!rules || typeof rules !== "object") {
     shortsStatusEl.className = "pill pill-neutral";
     shortsStatusEl.textContent = "Unavailable";
+    if (aislopStatusEl) {
+      aislopStatusEl.className = "pill pill-neutral";
+      aislopStatusEl.textContent = "Unavailable";
+    }
     websiteRulesSummaryEl.textContent = "--";
     appLimitsSummaryEl.textContent = "--";
     return;
@@ -109,6 +114,16 @@ function renderRestrictionsSummary(rules) {
   } else {
     shortsStatusEl.className = "pill pill-allowed";
     shortsStatusEl.textContent = "Allowed";
+  }
+
+  if (aislopStatusEl) {
+    if (rules.block_youtube_aislop === true) {
+      aislopStatusEl.className = "pill pill-restricted";
+      aislopStatusEl.textContent = "Hidden";
+    } else {
+      aislopStatusEl.className = "pill pill-allowed";
+      aislopStatusEl.textContent = "Allowed";
+    }
   }
 
   const mode = String(rules.website_mode || "blocklist").toLowerCase();

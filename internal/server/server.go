@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"screentime-portal/internal/aislist"
 	"screentime-portal/internal/config"
 	"screentime-portal/internal/model"
 	"screentime-portal/internal/network"
@@ -39,6 +41,7 @@ type Config struct {
 	ConfigDir               string
 	Settings                config.Settings
 	Rules                   *rules.Manager
+	AISList                 *aislist.Manager
 	Updater                 *updater.Updater
 }
 
@@ -48,6 +51,7 @@ type Server struct {
 	store      *store.Store
 	tracker    *tracker.Tracker
 	rules      *rules.Manager
+	aislist    *aislist.Manager
 	updater    *updater.Updater
 	webFS      fs.FS
 	hmacSecret []byte
@@ -83,6 +87,7 @@ func New(cfg Config, st *store.Store, tr *tracker.Tracker, webFS fs.FS) *Server 
 		store:      st,
 		tracker:    tr,
 		rules:      cfg.Rules,
+		aislist:    cfg.AISList,
 		updater:    upd,
 		webFS:      webFS,
 		hmacSecret: secret,
@@ -115,6 +120,9 @@ func (s *Server) buildHandler() http.Handler {
 	mux.HandleFunc("/api/rules/app-limit", s.requirePIN(s.handleRuleAppLimit))
 	mux.HandleFunc("/api/rules/website", s.requirePIN(s.handleRuleWebsite))
 	mux.HandleFunc("/api/rules/url-rule", s.requirePIN(s.handleRuleURLRule))
+	mux.HandleFunc("/api/aislist", s.handleAISList)
+	mux.HandleFunc("/api/aislist/refresh", s.requirePIN(s.handleAISListRefresh))
+	mux.HandleFunc("/api/aislist/exempt", s.requirePIN(s.handleAISListExempt))
 	mux.HandleFunc("/api/", s.handleAPINotFound)
 
 	var staticHandler http.Handler
@@ -404,6 +412,9 @@ func (s *Server) handleRules(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, model.ErrorResponse{Error: err.Error()})
 			return
 		}
+		if req.BlockYouTubeAISlop != nil && *req.BlockYouTubeAISlop && s.aislist != nil {
+			s.aislist.TriggerBackgroundRefreshIfStale(context.Background())
+		}
 		writeJSON(w, http.StatusOK, s.buildRulesResponse(time.Now()))
 
 	default:
@@ -480,17 +491,104 @@ func (s *Server) handleRuleURLRule(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.buildRulesResponse(now))
 }
 
+func (s *Server) handleAISList(w http.ResponseWriter, r *http.Request) {
+	isLoopback := network.IsLoopbackRemoteAddr(r.RemoteAddr)
+	if isLoopback {
+		origin := r.Header.Get("Origin")
+		if isAllowedHeartbeatOrigin(origin) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Add("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, If-None-Match")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, model.ErrorResponse{Error: "Method not allowed"})
+		return
+	}
+	if !isLoopback && s.cfg.PIN != "" && !s.isAuthenticated(r) {
+		writeJSON(w, http.StatusUnauthorized, model.ErrorResponse{
+			Error:       "PIN required",
+			PinRequired: true,
+		})
+		return
+	}
+	if s.aislist == nil {
+		writeJSON(w, http.StatusServiceUnavailable, model.ErrorResponse{Error: "AiSList manager unavailable"})
+		return
+	}
+
+	payload := s.aislist.Payload()
+	etag := `"` + payload.Version + `"`
+	if payload.Version != "" && strings.TrimSpace(r.Header.Get("If-None-Match")) == etag {
+		w.Header().Set("ETag", etag)
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("ETag", etag)
+	writeJSON(w, http.StatusOK, payload)
+}
+
+func (s *Server) handleAISListRefresh(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, model.ErrorResponse{Error: "Method not allowed"})
+		return
+	}
+	if s.aislist == nil {
+		writeJSON(w, http.StatusServiceUnavailable, model.ErrorResponse{Error: "AiSList manager unavailable"})
+		return
+	}
+	if _, err := s.aislist.Refresh(r.Context()); err != nil {
+		writeJSON(w, http.StatusBadGateway, model.ErrorResponse{Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.buildRulesResponse(time.Now()))
+}
+
+func (s *Server) handleAISListExempt(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, model.ErrorResponse{Error: "Method not allowed"})
+		return
+	}
+	if s.rules == nil {
+		writeJSON(w, http.StatusInternalServerError, model.ErrorResponse{Error: "Rules manager unavailable"})
+		return
+	}
+	var req model.AISListChannelRequest
+	dec := json.NewDecoder(io.LimitReader(r.Body, 16*1024))
+	if err := dec.Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, model.ErrorResponse{Error: "Invalid JSON payload"})
+		return
+	}
+	now := time.Now()
+	if err := s.rules.ApplyAISListExemptAction(req, now); err != nil {
+		writeJSON(w, http.StatusBadRequest, model.ErrorResponse{Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.buildRulesResponse(now))
+}
+
 func (s *Server) buildRulesResponse(now time.Time) model.RulesResponse {
 	if s.rules == nil {
-		return model.RulesResponse{
-			EnforcementEnabled: true,
-			WebsiteMode:        rules.WebsiteModeBlocklist,
-			BlockedDomains:     []string{},
-			AllowedDomains:     []string{},
-			URLRules:           []model.URLRule{},
-			AppLimits:          []model.AppLimitStatus{},
-			UpdatedAt:          now.UTC(),
+		resp := model.RulesResponse{
+			EnforcementEnabled:    true,
+			WebsiteMode:           rules.WebsiteModeBlocklist,
+			BlockedDomains:        []string{},
+			AllowedDomains:        []string{},
+			AISListExemptChannels: []string{},
+			URLRules:              []model.URLRule{},
+			AppLimits:             []model.AppLimitStatus{},
+			UpdatedAt:             now.UTC(),
 		}
+		if s.aislist != nil {
+			st := s.aislist.Status(false)
+			resp.AiSListStatus = &st
+		}
+		return resp
 	}
 	usedMap := make(map[string]int)
 	if s.store != nil {
@@ -499,7 +597,12 @@ func (s *Server) buildRulesResponse(now time.Time) model.RulesResponse {
 			usedMap[a.Name] = a.Seconds
 		}
 	}
-	return s.rules.BuildResponse(usedMap, now)
+	resp := s.rules.BuildResponse(usedMap, now)
+	if s.aislist != nil {
+		st := s.aislist.Status(resp.BlockYouTubeAISlop)
+		resp.AiSListStatus = &st
+	}
+	return resp
 }
 
 func isAllowedHeartbeatOrigin(origin string) bool {

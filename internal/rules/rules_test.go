@@ -200,3 +200,66 @@ func TestAppLimitsBonusUnlockAndMidnightRollover(t *testing.T) {
 		t.Fatalf("expected relock to re-enable exceeded, got %+v", stRelocked)
 	}
 }
+
+func TestYouTubeAISlopAndExemptChannels(t *testing.T) {
+	rulesPath := filepath.Join(t.TempDir(), "rules.json")
+	mgr, err := NewManager(rulesPath)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	now := time.Now()
+
+	resp := mgr.BuildResponse(nil, now)
+	if resp.BlockYouTubeAISlop || len(resp.AISListExemptChannels) != 0 {
+		t.Fatalf("expected default BlockYouTubeAISlop=false and empty exemptions, got %+v", resp)
+	}
+
+	aislopOn := true
+	if err := mgr.UpdateRules(model.UpdateRulesRequest{BlockYouTubeAISlop: &aislopOn}, now); err != nil {
+		t.Fatalf("enable BlockYouTubeAISlop: %v", err)
+	}
+	if !mgr.IsYouTubeAISlopEnabled() {
+		t.Fatalf("expected IsYouTubeAISlopEnabled=true")
+	}
+
+	if err := mgr.ApplyAISListExemptAction(model.AISListChannelRequest{
+		Action:  "add",
+		Channel: "https://www.youtube.com/@RayWilliamJohnson/videos",
+	}, now); err != nil {
+		t.Fatalf("exempt RayWilliamJohnson: %v", err)
+	}
+	if err := mgr.ApplyAISListExemptAction(model.AISListChannelRequest{
+		Action:  "add",
+		Channel: "UC1234567890123456789012",
+	}, now); err != nil {
+		t.Fatalf("exempt channel ID: %v", err)
+	}
+	if err := mgr.ApplyAISListExemptAction(model.AISListChannelRequest{
+		Action:  "add",
+		Channel: "bad channel with spaces",
+	}, now); err == nil {
+		t.Fatalf("expected error on invalid channel")
+	}
+
+	mgr2, err := NewManager(rulesPath)
+	if err != nil {
+		t.Fatalf("reload NewManager: %v", err)
+	}
+	resp2 := mgr2.BuildResponse(nil, now)
+	if !resp2.BlockYouTubeAISlop || len(resp2.AISListExemptChannels) != 2 {
+		t.Fatalf("unexpected persisted AiSList rules: %+v", resp2)
+	}
+	if resp2.AISListExemptChannels[0] != "@raywilliamjohnson" {
+		t.Fatalf("expected normalized @raywilliamjohnson, got %+v", resp2.AISListExemptChannels)
+	}
+
+	if err := mgr2.ApplyAISListExemptAction(model.AISListChannelRequest{
+		Action:  "remove",
+		Channel: "@RayWilliamJohnson",
+	}, now); err != nil {
+		t.Fatalf("remove exemption: %v", err)
+	}
+	if got := mgr2.BuildResponse(nil, now).AISListExemptChannels; len(got) != 1 {
+		t.Fatalf("expected 1 exemption remaining, got %+v", got)
+	}
+}

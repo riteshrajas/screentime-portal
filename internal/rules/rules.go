@@ -56,11 +56,13 @@ func NewManager(filePath string) (*Manager, error) {
 
 func defaultRulesConfig() model.RulesConfig {
 	return model.RulesConfig{
-		EnforcementEnabled: true,
-		WebsiteMode:        WebsiteModeBlocklist,
-		BlockedDomains:     []string{},
-		AllowedDomains:     []string{},
-		BlockYouTubeShorts: false,
+		EnforcementEnabled:    true,
+		WebsiteMode:           WebsiteModeBlocklist,
+		BlockedDomains:        []string{},
+		AllowedDomains:        []string{},
+		BlockYouTubeShorts:    false,
+		BlockYouTubeAISlop:    false,
+		AISListExemptChannels: []string{},
 		URLRules: []model.URLRule{
 			{
 				ID:         BuiltinYouTubeShortsID,
@@ -113,6 +115,16 @@ func normalizeRulesConfig(cfg *model.RulesConfig) {
 	}
 	if cfg.AllowedDomains == nil {
 		cfg.AllowedDomains = []string{}
+	}
+	if cfg.AISListExemptChannels == nil {
+		cfg.AISListExemptChannels = []string{}
+	} else {
+		cleaned, err := sanitizeChannelList(cfg.AISListExemptChannels)
+		if err == nil {
+			cfg.AISListExemptChannels = cleaned
+		} else {
+			cfg.AISListExemptChannels = []string{}
+		}
 	}
 	if cfg.AppLimits == nil {
 		cfg.AppLimits = []model.AppLimitRule{}
@@ -265,6 +277,13 @@ func SanitizeRuleDomain(raw string) (string, error) {
 	return dom, nil
 }
 
+// IsYouTubeAISlopEnabled reports whether AiSList YouTube filtering is turned on.
+func (m *Manager) IsYouTubeAISlopEnabled() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.cfg.BlockYouTubeAISlop
+}
+
 // IsEnforcementEnabled reports whether app time-limit enforcement is turned on.
 func (m *Manager) IsEnforcementEnabled() bool {
 	m.mu.RLock()
@@ -327,6 +346,9 @@ func (m *Manager) BuildResponse(usedSecondsByApp map[string]int, now time.Time) 
 	allowed := make([]string, len(m.cfg.AllowedDomains))
 	copy(allowed, m.cfg.AllowedDomains)
 
+	exemptChannels := make([]string, len(m.cfg.AISListExemptChannels))
+	copy(exemptChannels, m.cfg.AISListExemptChannels)
+
 	urlRules := make([]model.URLRule, len(m.cfg.URLRules))
 	copy(urlRules, m.cfg.URLRules)
 
@@ -337,14 +359,16 @@ func (m *Manager) BuildResponse(usedSecondsByApp map[string]int, now time.Time) 
 	}
 
 	return model.RulesResponse{
-		EnforcementEnabled: m.cfg.EnforcementEnabled,
-		WebsiteMode:        m.cfg.WebsiteMode,
-		BlockedDomains:     blocked,
-		AllowedDomains:     allowed,
-		BlockYouTubeShorts: m.cfg.BlockYouTubeShorts,
-		URLRules:           urlRules,
-		AppLimits:          limits,
-		UpdatedAt:          m.cfg.UpdatedAt,
+		EnforcementEnabled:    m.cfg.EnforcementEnabled,
+		WebsiteMode:           m.cfg.WebsiteMode,
+		BlockedDomains:        blocked,
+		AllowedDomains:        allowed,
+		BlockYouTubeShorts:    m.cfg.BlockYouTubeShorts,
+		BlockYouTubeAISlop:    m.cfg.BlockYouTubeAISlop,
+		AISListExemptChannels: exemptChannels,
+		URLRules:              urlRules,
+		AppLimits:             limits,
+		UpdatedAt:             m.cfg.UpdatedAt,
 	}
 }
 
@@ -421,6 +445,16 @@ func (m *Manager) UpdateRules(req model.UpdateRulesRequest, now time.Time) error
 				m.cfg.URLRules[i].Blocked = *req.BlockYouTubeShorts
 			}
 		}
+	}
+	if req.BlockYouTubeAISlop != nil {
+		m.cfg.BlockYouTubeAISlop = *req.BlockYouTubeAISlop
+	}
+	if req.AISListExemptChannels != nil {
+		cleaned, err := sanitizeChannelList(*req.AISListExemptChannels)
+		if err != nil {
+			return err
+		}
+		m.cfg.AISListExemptChannels = cleaned
 	}
 
 	return m.saveLocked(now)
@@ -570,6 +604,92 @@ func (m *Manager) ApplyWebsiteAction(req model.WebsiteRuleRequest, now time.Time
 		return fmt.Errorf("invalid action %q", req.Action)
 	}
 
+	return m.saveLocked(now)
+}
+
+// SanitizeYouTubeChannel normalizes a YouTube @handle, UC... channel ID, or YouTube channel URL.
+func SanitizeYouTubeChannel(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", fmt.Errorf("channel handle or ID is required")
+	}
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		u, err := url.Parse(s)
+		if err != nil {
+			return "", fmt.Errorf("invalid channel URL %q", raw)
+		}
+		host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
+		if host != "youtube.com" && host != "m.youtube.com" {
+			return "", fmt.Errorf("expected a youtube.com channel URL (%q)", raw)
+		}
+		p := strings.Trim(u.Path, "/")
+		if strings.HasPrefix(p, "@") {
+			s = strings.SplitN(p, "/", 2)[0]
+		} else if strings.HasPrefix(strings.ToLower(p), "channel/") {
+			rest := strings.TrimPrefix(p[len("channel/"):], "/")
+			s = strings.SplitN(rest, "/", 2)[0]
+		} else {
+			return "", fmt.Errorf("could not extract @handle or channel ID from %q", raw)
+		}
+		lower = strings.ToLower(strings.TrimSpace(s))
+	}
+
+	lower = strings.TrimPrefix(lower, "/")
+	if strings.HasPrefix(lower, "channel/") {
+		lower = strings.TrimPrefix(lower, "channel/")
+	}
+	if strings.ContainsAny(lower, " \t\r\n/?#\\") {
+		return "", fmt.Errorf("invalid YouTube channel %q", raw)
+	}
+	if strings.HasPrefix(lower, "uc") && len(lower) >= 20 {
+		return lower, nil
+	}
+	if !strings.HasPrefix(lower, "@") {
+		lower = "@" + lower
+	}
+	if len(lower) < 2 {
+		return "", fmt.Errorf("invalid YouTube channel handle %q", raw)
+	}
+	return lower, nil
+}
+
+func sanitizeChannelList(list []string) ([]string, error) {
+	seen := make(map[string]bool, len(list))
+	out := make([]string, 0, len(list))
+	for _, raw := range list {
+		ch, err := SanitizeYouTubeChannel(raw)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[ch] {
+			seen[ch] = true
+			out = append(out, ch)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// ApplyAISListExemptAction handles POST /api/aislist/exempt actions: "add" or "remove".
+func (m *Manager) ApplyAISListExemptAction(req model.AISListChannelRequest, now time.Time) error {
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	ch, err := SanitizeYouTubeChannel(req.Channel)
+	if err != nil {
+		return err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	switch action {
+	case "add":
+		m.cfg.AISListExemptChannels = addSortedUnique(m.cfg.AISListExemptChannels, ch)
+	case "remove":
+		m.cfg.AISListExemptChannels = removeString(m.cfg.AISListExemptChannels, ch)
+	default:
+		return fmt.Errorf("invalid action %q", req.Action)
+	}
 	return m.saveLocked(now)
 }
 

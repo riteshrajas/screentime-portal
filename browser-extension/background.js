@@ -1,11 +1,13 @@
 const API_BASE = "http://127.0.0.1:8787";
 const HEARTBEAT_ENDPOINT = `${API_BASE}/api/browser-heartbeat`;
 const RULES_ENDPOINT = `${API_BASE}/api/rules`;
+const AISLIST_ENDPOINT = `${API_BASE}/api/aislist`;
 const HEARTBEAT_ALARM = "screentime-portal-heartbeat";
 const HEARTBEAT_PERIOD_MINUTES = 0.5;
 const RULES_POLL_INTERVAL_MS = 5000;
 const RULES_MIN_REFRESH_GAP_MS = 1500;
 const REQUEST_TIMEOUT_MS = 2500;
+const AISLIST_TIMEOUT_MS = 10000;
 const MIN_DUPLICATE_INTERVAL_MS = 4000;
 
 const IGNORED_SCHEMES = new Set([
@@ -39,6 +41,10 @@ let rulesConnected = false;
 let lastRulesFetchAt = 0;
 let rulesFetchInFlight = null;
 let rulesHydrated = false;
+
+let cachedAislist = null;
+let aislistHydrated = false;
+let aislistFetchInFlight = null;
 
 let inFlightPromise = null;
 let pendingReason = null;
@@ -447,6 +453,9 @@ function rulesSignature(rules) {
     blocked_domains: Array.isArray(rules.blocked_domains) ? rules.blocked_domains : [],
     allowed_domains: Array.isArray(rules.allowed_domains) ? rules.allowed_domains : [],
     block_youtube_shorts: Boolean(rules.block_youtube_shorts),
+    block_youtube_aislop: Boolean(rules.block_youtube_aislop),
+    aislist_exempt_channels: Array.isArray(rules.aislist_exempt_channels) ? rules.aislist_exempt_channels : [],
+    aislist_version: rules.aislist_status ? String(rules.aislist_status.version || "") : "",
     url_rules: Array.isArray(rules.url_rules) ? rules.url_rules : []
   });
 }
@@ -497,6 +506,128 @@ function hydrateRulesFromStorage() {
       resolve(cachedRules);
     }
   });
+}
+
+function persistAislistSafely(data) {
+  try {
+    if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.set({ aislistData: data }, () => {
+        void chrome.runtime?.lastError;
+      });
+    }
+  } catch {
+    // Ignore storage errors outside extension context.
+  }
+}
+
+function hydrateAislistFromStorage() {
+  if (aislistHydrated) {
+    return Promise.resolve(cachedAislist);
+  }
+  aislistHydrated = true;
+  return new Promise((resolve) => {
+    try {
+      if (typeof chrome === "undefined" || !chrome.storage || !chrome.storage.local) {
+        resolve(cachedAislist);
+        return;
+      }
+      chrome.storage.local.get(["aislistData"], (result) => {
+        if (!chrome.runtime?.lastError && result && result.aislistData && !cachedAislist) {
+          cachedAislist = result.aislistData;
+        }
+        resolve(cachedAislist);
+      });
+    } catch {
+      resolve(cachedAislist);
+    }
+  });
+}
+
+async function broadcastAislistToTabs(data) {
+  if (typeof chrome === "undefined" || !chrome.tabs) {
+    return;
+  }
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (!tab || typeof tab.id !== "number" || !tab.url) {
+        continue;
+      }
+      if (!tab.url.startsWith("http://") && !tab.url.startsWith("https://")) {
+        continue;
+      }
+      try {
+        chrome.tabs.sendMessage(tab.id, { type: "AISLIST_UPDATED", aislist: data }, () => {
+          void chrome.runtime?.lastError;
+        });
+      } catch {
+        // Ignore tabs without active content scripts.
+      }
+    }
+  } catch {
+    // Ignore tab broadcast errors.
+  }
+}
+
+async function syncAiSListIfNeeded(rules) {
+  if (!rules || rules.block_youtube_aislop !== true) {
+    return cachedAislist;
+  }
+  await hydrateAislistFromStorage();
+  const targetVersion = String(rules.aislist_status?.version || "");
+  if (
+    cachedAislist &&
+    typeof cachedAislist.entries_text === "string" &&
+    cachedAislist.entries_text.length > 0 &&
+    (!targetVersion || cachedAislist.version === targetVersion)
+  ) {
+    return cachedAislist;
+  }
+  if (aislistFetchInFlight) {
+    return aislistFetchInFlight;
+  }
+
+  aislistFetchInFlight = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), AISLIST_TIMEOUT_MS);
+    try {
+      const headers = {};
+      if (cachedAislist && cachedAislist.version && cachedAislist.entries_text) {
+        headers["If-None-Match"] = `"${cachedAislist.version}"`;
+      }
+      const response = await fetch(AISLIST_ENDPOINT, {
+        method: "GET",
+        cache: "no-store",
+        headers,
+        signal: controller.signal
+      });
+      if (response.status === 304) {
+        return cachedAislist;
+      }
+      if (!response.ok) {
+        return cachedAislist;
+      }
+      const payload = await response.json();
+      if (payload && typeof payload.entries_text === "string" && payload.entries_text.length > 0) {
+        cachedAislist = {
+          version: String(payload.version || ""),
+          channel_count: Number(payload.channel_count) || 0,
+          source: String(payload.source || ""),
+          entries_text: payload.entries_text
+        };
+        persistAislistSafely(cachedAislist);
+        await broadcastAislistToTabs(cachedAislist);
+      }
+      return cachedAislist;
+    } catch {
+      return cachedAislist;
+    } finally {
+      clearTimeout(timer);
+      aislistFetchInFlight = null;
+    }
+  })();
+
+  return aislistFetchInFlight;
 }
 
 function buildBlockedPageUrl(evalResult) {
@@ -621,6 +752,9 @@ async function fetchRules(force = false) {
       if (changed) {
         await broadcastRulesToTabs(nextRules);
         await enforceAllOpenTabs();
+      }
+      if (nextRules && nextRules.block_youtube_aislop === true) {
+        void syncAiSListIfNeeded(nextRules);
       }
       return { rules: cachedRules, connected: true };
     } catch {
@@ -828,6 +962,19 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id) {
       fetchRules(Boolean(message.force))
         .then((res) => sendResponse({ rules: res.rules, connected: res.connected }))
         .catch(() => sendResponse({ rules: cachedRules, connected: rulesConnected }));
+      return true;
+    }
+    if (message.type === "GET_AISLIST") {
+      (async () => {
+        await hydrateRulesFromStorage();
+        await hydrateAislistFromStorage();
+        if (cachedRules && cachedRules.block_youtube_aislop === true) {
+          await syncAiSListIfNeeded(cachedRules);
+        }
+        sendResponse({ aislist: cachedAislist });
+      })().catch(() => {
+        sendResponse({ aislist: cachedAislist });
+      });
       return true;
     }
     if (message.type === "CHECK_CURRENT_URL") {

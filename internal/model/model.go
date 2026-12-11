@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const Version = "1.1.0"
+const Version = "1.1.1"
 
 // HealthResponse is returned by GET /api/health.
 type HealthResponse struct {
@@ -270,37 +270,72 @@ type AppLimitStatus struct {
 	Exceeded              bool    `json:"exceeded"`
 }
 
+// AiSListStatus summarizes the state and freshness of the YouTube AI-slop channel blocklist.
+type AiSListStatus struct {
+	Enabled       bool      `json:"enabled"`
+	Version       string    `json:"version"`
+	ChannelCount  int       `json:"channel_count"`
+	Source        string    `json:"source"`
+	SourceURL     string    `json:"source_url"`
+	LastSyncedAt  time.Time `json:"last_synced_at"`
+	LastAttemptAt time.Time `json:"last_attempt_at"`
+	Syncing       bool      `json:"syncing"`
+	LastError     string    `json:"last_error"`
+}
+
+// AiSListPayload is returned by GET /api/aislist for the browser extension.
+type AiSListPayload struct {
+	Version      string    `json:"version"`
+	ChannelCount int       `json:"channel_count"`
+	Source       string    `json:"source"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	EntriesText  string    `json:"entries_text"`
+}
+
 // RulesConfig is persisted to rules.json.
 type RulesConfig struct {
-	EnforcementEnabled bool           `json:"enforcement_enabled"`
-	WebsiteMode        string         `json:"website_mode"`
-	BlockedDomains     []string       `json:"blocked_domains"`
-	AllowedDomains     []string       `json:"allowed_domains"`
-	BlockYouTubeShorts bool           `json:"block_youtube_shorts"`
-	URLRules           []URLRule      `json:"url_rules"`
-	AppLimits          []AppLimitRule `json:"app_limits"`
-	UpdatedAt          time.Time      `json:"updated_at"`
+	EnforcementEnabled    bool           `json:"enforcement_enabled"`
+	WebsiteMode           string         `json:"website_mode"`
+	BlockedDomains        []string       `json:"blocked_domains"`
+	AllowedDomains        []string       `json:"allowed_domains"`
+	BlockYouTubeShorts    bool           `json:"block_youtube_shorts"`
+	BlockYouTubeAISlop    bool           `json:"block_youtube_aislop"`
+	AISListExemptChannels []string       `json:"aislist_exempt_channels"`
+	URLRules              []URLRule      `json:"url_rules"`
+	AppLimits             []AppLimitRule `json:"app_limits"`
+	UpdatedAt             time.Time      `json:"updated_at"`
 }
 
 // RulesResponse is returned by GET /api/rules and POST /api/rules*.
 type RulesResponse struct {
-	EnforcementEnabled bool             `json:"enforcement_enabled"`
-	WebsiteMode        string           `json:"website_mode"`
-	BlockedDomains     []string         `json:"blocked_domains"`
-	AllowedDomains     []string         `json:"allowed_domains"`
-	BlockYouTubeShorts bool             `json:"block_youtube_shorts"`
-	URLRules           []URLRule        `json:"url_rules"`
-	AppLimits          []AppLimitStatus `json:"app_limits"`
-	UpdatedAt          time.Time        `json:"updated_at"`
+	EnforcementEnabled    bool             `json:"enforcement_enabled"`
+	WebsiteMode           string           `json:"website_mode"`
+	BlockedDomains        []string         `json:"blocked_domains"`
+	AllowedDomains        []string         `json:"allowed_domains"`
+	BlockYouTubeShorts    bool             `json:"block_youtube_shorts"`
+	BlockYouTubeAISlop    bool             `json:"block_youtube_aislop"`
+	AISListExemptChannels []string         `json:"aislist_exempt_channels"`
+	AiSListStatus         *AiSListStatus   `json:"aislist_status,omitempty"`
+	URLRules              []URLRule        `json:"url_rules"`
+	AppLimits             []AppLimitStatus `json:"app_limits"`
+	UpdatedAt             time.Time        `json:"updated_at"`
 }
 
 // UpdateRulesRequest is received by POST /api/rules.
 type UpdateRulesRequest struct {
-	EnforcementEnabled *bool     `json:"enforcement_enabled,omitempty"`
-	WebsiteMode        *string   `json:"website_mode,omitempty"`
-	BlockedDomains     *[]string `json:"blocked_domains,omitempty"`
-	AllowedDomains     *[]string `json:"allowed_domains,omitempty"`
-	BlockYouTubeShorts *bool     `json:"block_youtube_shorts,omitempty"`
+	EnforcementEnabled    *bool     `json:"enforcement_enabled,omitempty"`
+	WebsiteMode           *string   `json:"website_mode,omitempty"`
+	BlockedDomains        *[]string `json:"blocked_domains,omitempty"`
+	AllowedDomains        *[]string `json:"allowed_domains,omitempty"`
+	BlockYouTubeShorts    *bool     `json:"block_youtube_shorts,omitempty"`
+	BlockYouTubeAISlop    *bool     `json:"block_youtube_aislop,omitempty"`
+	AISListExemptChannels *[]string `json:"aislist_exempt_channels,omitempty"`
+}
+
+// AISListChannelRequest is received by POST /api/aislist/exempt.
+type AISListChannelRequest struct {
+	Action  string `json:"action"`
+	Channel string `json:"channel"`
 }
 
 // AppLimitActionRequest is received by POST /api/rules/app-limit.

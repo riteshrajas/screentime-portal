@@ -15,6 +15,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"screentime-portal/internal/aislist"
 	"screentime-portal/internal/config"
 	"screentime-portal/internal/model"
 	"screentime-portal/internal/network"
@@ -44,6 +45,10 @@ func newTestEnv(t *testing.T, allowLAN bool, pin string, demo bool) (*Server, *s
 	rm, err := rules.NewManager(filepath.Join(dataDir, "rules.json"))
 	if err != nil {
 		t.Fatalf("rules.NewManager: %v", err)
+	}
+	aisMgr, err := aislist.NewManager(dataDir)
+	if err != nil {
+		t.Fatalf("aislist.NewManager: %v", err)
 	}
 	settings := config.DefaultSettings()
 	settings.Port = 8787
@@ -90,6 +95,7 @@ func newTestEnv(t *testing.T, allowLAN bool, pin string, demo bool) (*Server, *s
 		ConfigDir:               cfgDir,
 		Settings:                settings,
 		Rules:                   rm,
+		AISList:                 aisMgr,
 		Updater:                 upd,
 	}, st, tr, webFS)
 	return srv, st, tr
@@ -645,5 +651,99 @@ func TestRulesAndSettingsEndpoints(t *testing.T) {
 	rr = doReq(srv, http.MethodPost, "/api/update/apply", "100.88.14.22:5000", "")
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 applying with no update, got %d", rr.Code)
+	}
+}
+
+func TestAISListEndpointsAndExemptions(t *testing.T) {
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("! Mock AiSList\n@SlopChan\n@RayWilliamJohnson\n"))
+	}))
+	defer mock.Close()
+
+	dir := t.TempDir()
+	dataDir := filepath.Join(dir, "data")
+	st, err := store.New(dataDir, "BROTHER-PC")
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+	rm, err := rules.NewManager(filepath.Join(dataDir, "rules.json"))
+	if err != nil {
+		t.Fatalf("rules.NewManager: %v", err)
+	}
+	aisMgr, err := aislist.NewManager(dataDir, aislist.Options{SourceURL: mock.URL})
+	if err != nil {
+		t.Fatalf("aislist.NewManager: %v", err)
+	}
+	tr := tracker.New(tracker.Config{DeviceName: "BROTHER-PC", Rules: rm}, st, network.TailscaleInfo{})
+	srv := New(Config{
+		Port:    8787,
+		PIN:     "1234",
+		Rules:   rm,
+		AISList: aisMgr,
+	}, st, tr, nil)
+
+	// Loopback extension can read /api/aislist without PIN
+	rr := doReq(srv, http.MethodGet, "/api/aislist", "127.0.0.1:50000", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("loopback GET /api/aislist = %d: %s", rr.Code, rr.Body.String())
+	}
+	var payload model.AiSListPayload
+	if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode aislist payload: %v", err)
+	}
+	if payload.Version == "" || payload.ChannelCount < 80000 {
+		t.Fatalf("unexpected initial aislist payload: version=%q count=%d", payload.Version, payload.ChannelCount)
+	}
+
+	// If-None-Match returns 304 Not Modified
+	req304 := httptest.NewRequest(http.MethodGet, "/api/aislist", nil)
+	req304.RemoteAddr = "127.0.0.1:50001"
+	req304.Header.Set("If-None-Match", `"`+payload.Version+`"`)
+	rr304 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rr304, req304)
+	if rr304.Code != http.StatusNotModified {
+		t.Fatalf("expected 304 on matching ETag, got %d", rr304.Code)
+	}
+
+	// Non-loopback caller requires PIN on /api/aislist and /api/aislist/refresh
+	rr = doReq(srv, http.MethodGet, "/api/aislist", "100.88.14.22:5000", "")
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on remote GET /api/aislist without PIN, got %d", rr.Code)
+	}
+	rr = doReq(srv, http.MethodPost, "/api/aislist/refresh", "100.88.14.22:5000", "")
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on POST /api/aislist/refresh without PIN, got %d", rr.Code)
+	}
+
+	// Login with PIN
+	loginRR := doReq(srv, http.MethodPost, "/api/auth/login", "100.88.14.22:5000", `{"pin":"1234"}`)
+	if loginRR.Code != http.StatusOK {
+		t.Fatalf("login failed: %d", loginRR.Code)
+	}
+	cookies := loginRR.Result().Cookies()
+
+	// Refresh from mock GitHub endpoint
+	rr = doReq(srv, http.MethodPost, "/api/aislist/refresh", "100.88.14.22:5000", "", cookies...)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("refresh = %d: %s", rr.Code, rr.Body.String())
+	}
+	var rulesResp model.RulesResponse
+	_ = json.Unmarshal(rr.Body.Bytes(), &rulesResp)
+	if rulesResp.AiSListStatus == nil || rulesResp.AiSListStatus.Source != "github" || rulesResp.AiSListStatus.ChannelCount != 2 {
+		t.Fatalf("unexpected aislist_status after refresh: %+v", rulesResp.AiSListStatus)
+	}
+
+	// Enable block_youtube_aislop and exempt @RayWilliamJohnson
+	rr = doReq(srv, http.MethodPost, "/api/rules", "100.88.14.22:5000", `{"block_youtube_aislop":true}`, cookies...)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("enable block_youtube_aislop = %d: %s", rr.Code, rr.Body.String())
+	}
+	rr = doReq(srv, http.MethodPost, "/api/aislist/exempt", "100.88.14.22:5000", `{"action":"add","channel":"@RayWilliamJohnson"}`, cookies...)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("exempt add = %d: %s", rr.Code, rr.Body.String())
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &rulesResp)
+	if !rulesResp.BlockYouTubeAISlop || len(rulesResp.AISListExemptChannels) != 1 || rulesResp.AISListExemptChannels[0] != "@raywilliamjohnson" {
+		t.Fatalf("unexpected rules response after exempt: %+v", rulesResp)
 	}
 }

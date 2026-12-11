@@ -325,7 +325,7 @@ func RunInteractiveInstall(opts InstallOptions, extFS fs.FS) error {
 
 	if extFS != nil {
 		extDir := filepath.Join(installDir, "browser-extension")
-		if err := extractExtensionFS(extFS, extDir); err != nil {
+		if err := ExtractExtensionFS(extFS, extDir); err != nil {
 			messageBox(fmt.Sprintf("Warning: failed to extract browser extension:\n%v", err), "ScreenTime Portal", mbOK|mbIconWarning)
 		}
 	}
@@ -540,7 +540,11 @@ func installBinaryAtomic(srcExe, dstExe string) error {
 	return nil
 }
 
-func extractExtensionFS(extFS fs.FS, destDir string) error {
+// ExtractExtensionFS extracts the embedded browser-extension files into destDir.
+func ExtractExtensionFS(extFS fs.FS, destDir string) error {
+	if extFS == nil {
+		return nil
+	}
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return err
 	}

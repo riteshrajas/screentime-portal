@@ -140,3 +140,8 @@ func RunInteractiveInstall(opts InstallOptions, extFS fs.FS) error {
 func RunUninstall() error {
 	return fmt.Errorf("uninstaller is only supported on Windows")
 }
+
+// ExtractExtensionFS is a no-op on non-Windows hosts unless needed.
+func ExtractExtensionFS(extFS fs.FS, destDir string) error {
+	return nil
+}
