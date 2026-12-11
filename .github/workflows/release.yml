@@ -40,9 +40,12 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
             TAG="${{ github.event.inputs.tag }}"
           fi
-          gh release create "${TAG}" \
-            dist/ScreenTimePortal.exe \
-            dist/ScreenTimePortal-Windows.zip \
-            --title "ScreenTime Portal ${TAG}" \
-            --notes "Windows GUI background tray app with Program Files auto-installer, Tailscale-only web portal, per-app daily time limits, website allow/disallow rules, YouTube Shorts-only restriction via Comet/Chrome/Edge companion extension, and built-in auto-updater." \
-            --clobber || gh release upload "${TAG}" dist/ScreenTimePortal.exe dist/ScreenTimePortal-Windows.zip --clobber
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/ScreenTimePortal.exe dist/ScreenTimePortal-Windows.zip --clobber
+          else
+            gh release create "${TAG}" \
+              dist/ScreenTimePortal.exe \
+              dist/ScreenTimePortal-Windows.zip \
+              --title "ScreenTime Portal ${TAG}" \
+              --notes "Windows GUI background tray app with Program Files auto-installer, Tailscale-only web portal, per-app daily time limits, website allow/disallow rules, YouTube Shorts-only restriction via Comet/Chrome/Edge companion extension, and built-in auto-updater."
+          fi
