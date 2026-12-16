@@ -137,5 +137,37 @@ func TestExaminatorRemindersAndEnforcement(t *testing.T) {
 		mu.Unlock()
 		t.Fatalf("expected lockScreenFn called once, got %d", lockedCount)
 	}
+	notices = nil
+	mu.Unlock()
+
+	// 5. Future target_date and test_ping produce distinct notifications without claiming today's time changed.
+	q4 := 4
+	tomorrowStr := now.AddDate(0, 0, 1).Format("2006-01-02")
+	tomResp, err := rm.ApplyExaminatorPing(model.ExaminatorPingRequest{
+		Event:            "quiz_completed",
+		TargetDate:       tomorrowStr,
+		QuestionsCorrect: &q4,
+		SessionID:        "tom-notif-1",
+	}, nil, now)
+	if err != nil {
+		t.Fatalf("tomorrow ping: %v", err)
+	}
+	tr.NotifyExaminatorPing(tomResp)
+
+	testResp, err := rm.ApplyExaminatorPing(model.ExaminatorPingRequest{
+		Event:     "test_ping",
+		SessionID: "test-notif-1",
+		Message:   "Connection test OK",
+	}, nil, now)
+	if err != nil {
+		t.Fatalf("test_ping: %v", err)
+	}
+	tr.NotifyExaminatorPing(testResp)
+
+	mu.Lock()
+	if len(notices) != 2 || !strings.Contains(notices[0], "Banked") || !strings.Contains(notices[0], tomorrowStr) || !strings.Contains(notices[1], "Examinator Connected") {
+		mu.Unlock()
+		t.Fatalf("unexpected future/test notifications: %v", notices)
+	}
 	mu.Unlock()
 }

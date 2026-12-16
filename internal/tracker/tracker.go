@@ -380,8 +380,50 @@ func (t *Tracker) NotifyExaminatorPing(res model.ExaminatorPingResponse) {
 		return
 	}
 	st := res.Examinator
+	if st.LastEvent == "test_ping" {
+		msg := "Connection test succeeded."
+		if st.LastMessage != "" {
+			msg = st.LastMessage
+		}
+		t.notify("Examinator Connected", msg)
+		return
+	}
+	isFuture := res.TargetDate != "" && st.Date != "" && res.TargetDate != st.Date
 	if st.LastEvent == "reset" {
-		t.notify("Examinator Reset", "Daily earned screen time was reset to 0m.")
+		if isFuture {
+			t.notify("Examinator Reset", fmt.Sprintf("Banked screen time for %s was reset to 0m.", res.TargetDate))
+		} else {
+			t.notify("Examinator Reset", "Daily earned screen time was reset to 0m.")
+		}
+		return
+	}
+	if isFuture {
+		if res.MinutesAdded > 0 {
+			qTotal := res.QuestionsAdded
+			if res.TargetDate == st.Tomorrow.Date {
+				qTotal = st.Tomorrow.QuestionsEarned
+			} else {
+				for _, up := range st.Upcoming {
+					if up.Date == res.TargetDate {
+						qTotal = up.QuestionsEarned
+						break
+					}
+				}
+			}
+			t.notify(
+				"Examinator Banked for "+res.TargetDate,
+				fmt.Sprintf("+%s banked for %s (%d/%d questions). Today's allowance unchanged.",
+					formatMinutesShort(res.MinutesAdded),
+					res.TargetDate,
+					qTotal,
+					st.MaxQuestionsPerDay,
+				),
+			)
+			return
+		}
+		if res.Message != "" {
+			t.notify("Examinator Updated", res.Message)
+		}
 		return
 	}
 	if res.MinutesAdded > 0 {

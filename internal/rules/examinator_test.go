@@ -143,3 +143,130 @@ func TestExaminatorSecretAndActions(t *testing.T) {
 		t.Fatalf("unexpected unlocked status: %+v", st)
 	}
 }
+
+func TestExaminatorTargetDateTomorrowRolloverAndTestPing(t *testing.T) {
+	rulesPath := filepath.Join(t.TempDir(), "rules.json")
+	mgr, err := NewManager(rulesPath)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+
+	day1 := time.Date(2026, 12, 16, 16, 0, 0, 0, time.Local)
+	day2 := time.Date(2026, 12, 17, 9, 0, 0, 0, time.Local)
+	tomorrowStr := "2026-12-17"
+
+	enableTrue := true
+	if err := mgr.ApplyExaminatorAction(model.ExaminatorActionRequest{
+		Action:  "configure",
+		Enabled: &enableTrue,
+	}, day1); err != nil {
+		t.Fatalf("configure enable: %v", err)
+	}
+
+	// 1. test_ping updates last_ping_at/last_event without changing any day's earned minutes.
+	q0 := 0
+	testResp, err := mgr.ApplyExaminatorPing(model.ExaminatorPingRequest{
+		Event:            "test_ping",
+		QuestionsCorrect: &q0,
+		SessionID:        "test-2026-12-16-1",
+		Message:          "Connection test from Examinator settings",
+	}, nil, day1)
+	if err != nil {
+		t.Fatalf("test_ping: %v", err)
+	}
+	if !testResp.OK || testResp.MinutesAdded != 0 || testResp.Examinator.EarnedMinutes != 0 || testResp.Examinator.LastEvent != "test_ping" {
+		t.Fatalf("unexpected test_ping response: %+v", testResp)
+	}
+
+	// 2. Regular quiz targeting tomorrow (2026-12-17) banks 4 questions (240m) without unlocking today.
+	q4 := 4
+	tomResp, err := mgr.ApplyExaminatorPing(model.ExaminatorPingRequest{
+		Event:            "quiz_completed",
+		TargetDate:       tomorrowStr,
+		QuestionsCorrect: &q4,
+		TotalQuestions:   5,
+		Mode:             "add",
+		SessionID:        "2026-12-16-v1",
+		Message:          "Passed 4/5 questions",
+	}, nil, day1)
+	if err != nil {
+		t.Fatalf("tomorrow ping: %v", err)
+	}
+	if tomResp.TargetDate != tomorrowStr || tomResp.MinutesAdded != 240 || tomResp.QuestionsAdded != 4 {
+		t.Fatalf("unexpected tomorrow ping response: %+v", tomResp)
+	}
+	if !tomResp.Examinator.Locked || tomResp.Examinator.EarnedMinutes != 0 || tomResp.Examinator.RemainingSeconds != 0 {
+		t.Fatalf("expected today to stay locked at 0m, got %+v", tomResp.Examinator)
+	}
+	if tomResp.Examinator.Tomorrow.Date != tomorrowStr || tomResp.Examinator.Tomorrow.QuestionsEarned != 4 || tomResp.Examinator.Tomorrow.EarnedMinutes != 240 {
+		t.Fatalf("expected tomorrow bucket 4q/240m, got %+v", tomResp.Examinator.Tomorrow)
+	}
+
+	// 3. Duplicate (target_date, session_id) is deduplicated for tomorrow, while same session_id for today (makeup) is distinct.
+	tomDup, err := mgr.ApplyExaminatorPing(model.ExaminatorPingRequest{
+		Event:            "quiz_completed",
+		TargetDate:       tomorrowStr,
+		QuestionsCorrect: &q4,
+		SessionID:        "2026-12-16-v1",
+	}, nil, day1)
+	if err != nil {
+		t.Fatalf("tomorrow dup: %v", err)
+	}
+	if !tomDup.Duplicate || tomDup.Examinator.Tomorrow.EarnedMinutes != 240 {
+		t.Fatalf("expected duplicate for tomorrow, got %+v", tomDup)
+	}
+
+	// 4. Makeup quiz targeting today unlocks today immediately (1 question = 60m) without altering tomorrow.
+	q1 := 1
+	makeupResp, err := mgr.ApplyExaminatorPing(model.ExaminatorPingRequest{
+		Event:            "quiz_completed",
+		TargetDate:       "2026-12-16",
+		QuestionsCorrect: &q1,
+		TotalQuestions:   5,
+		SessionID:        "makeup-1",
+		Message:          "Makeup quiz: passed 1/5 questions",
+	}, nil, day1)
+	if err != nil {
+		t.Fatalf("makeup ping: %v", err)
+	}
+	if makeupResp.Examinator.Locked || makeupResp.Examinator.EarnedMinutes != 60 || makeupResp.Examinator.Tomorrow.EarnedMinutes != 240 {
+		t.Fatalf("expected today=60m unlocked & tomorrow=240m, got %+v", makeupResp.Examinator)
+	}
+
+	// 5. mode: "max" on tomorrow with 5/5 bumps tomorrow to 300m.
+	q5 := 5
+	maxResp, err := mgr.ApplyExaminatorPing(model.ExaminatorPingRequest{
+		Event:            "quiz_completed",
+		TargetDate:       tomorrowStr,
+		QuestionsCorrect: &q5,
+		Mode:             "max",
+		SessionID:        "2026-12-16-v2",
+	}, nil, day1)
+	if err != nil {
+		t.Fatalf("tomorrow mode=max: %v", err)
+	}
+	if maxResp.Examinator.Tomorrow.QuestionsEarned != 5 || maxResp.Examinator.Tomorrow.EarnedMinutes != 300 {
+		t.Fatalf("expected tomorrow bumped to 5q/300m, got %+v", maxResp.Examinator.Tomorrow)
+	}
+
+	// 6. Past target_date rejected.
+	if _, err := mgr.ApplyExaminatorPing(model.ExaminatorPingRequest{
+		TargetDate:       "2026-12-15",
+		QuestionsCorrect: &q1,
+	}, nil, day1); err == nil {
+		t.Fatalf("expected error for past target_date")
+	}
+
+	// 7. Reload from disk and cross midnight to day2 (2026-12-17): banked 300m becomes today's active allowance!
+	mgr2, err := NewManager(rulesPath)
+	if err != nil {
+		t.Fatalf("reload NewManager: %v", err)
+	}
+	stDay2 := mgr2.BuildExaminatorStatus(nil, day2)
+	if stDay2.Date != tomorrowStr || stDay2.QuestionsEarned != 5 || stDay2.EarnedMinutes != 300 || stDay2.Locked {
+		t.Fatalf("expected day2 to promote scheduled 5q/300m, got %+v", stDay2)
+	}
+	if stDay2.Tomorrow.Date != "2026-12-18" || stDay2.Tomorrow.EarnedMinutes != 0 {
+		t.Fatalf("expected day2 tomorrow (2026-12-18) to be 0m, got %+v", stDay2.Tomorrow)
+	}
+}

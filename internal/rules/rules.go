@@ -133,6 +133,7 @@ func normalizeRulesConfig(cfg *model.RulesConfig) {
 	}
 	normalizeExaminatorConfig(&cfg.Examinator)
 	normalizeExaminatorDayState(&cfg.ExaminatorState)
+	normalizeExaminatorScheduled(&cfg.ExaminatorScheduled)
 
 	// Ensure built-in rules always exist and stay properly marked.
 	existingByID := make(map[string]model.URLRule, len(cfg.URLRules))

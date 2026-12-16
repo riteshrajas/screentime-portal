@@ -833,4 +833,31 @@ func TestExaminatorEndpoints(t *testing.T) {
 	if ping2.Examinator.QuestionsEarned != 5 || ping2.Examinator.EarnedMinutes != 300 {
 		t.Fatalf("expected 5q / 300m total after second quiz, got %+v", ping2.Examinator)
 	}
+
+	// 7. Next-day target_date banking + test_ping via HTTP endpoint
+	tomorrow := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	testReq := httptest.NewRequest(http.MethodPost, "/api/examinator/ping", strings.NewReader(`{"event":"test_ping","questions_correct":0,"total_questions":0,"session_id":"test-1","message":"Connection test"}`))
+	testReq.RemoteAddr = "100.88.14.22:5000"
+	testReq.Header.Set("Content-Type", "application/json")
+	testReq.Header.Set("X-Examinator-Secret", "my-secret")
+	testRR := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(testRR, testReq)
+	if testRR.Code != http.StatusOK {
+		t.Fatalf("test_ping = %d: %s", testRR.Code, testRR.Body.String())
+	}
+
+	tomReq := httptest.NewRequest(http.MethodPost, "/api/examinator/ping", strings.NewReader(`{"event":"quiz_completed","target_date":"`+tomorrow+`","questions_correct":4,"total_questions":5,"mode":"add","session_id":"tom-1","message":"Passed 4/5"}`))
+	tomReq.RemoteAddr = "100.88.14.22:5000"
+	tomReq.Header.Set("Content-Type", "application/json")
+	tomReq.Header.Set("X-Examinator-Secret", "my-secret")
+	tomRR := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(tomRR, tomReq)
+	if tomRR.Code != http.StatusOK {
+		t.Fatalf("tomorrow ping = %d: %s", tomRR.Code, tomRR.Body.String())
+	}
+	var tomResp model.ExaminatorPingResponse
+	_ = json.Unmarshal(tomRR.Body.Bytes(), &tomResp)
+	if tomResp.TargetDate != tomorrow || tomResp.Examinator.Tomorrow.QuestionsEarned != 4 || tomResp.Examinator.Tomorrow.EarnedMinutes != 240 {
+		t.Fatalf("unexpected tomorrow ping response: %+v", tomResp)
+	}
 }

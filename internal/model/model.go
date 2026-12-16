@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const Version = "1.2.0"
+const Version = "1.2.1"
 
 // HealthResponse is returned by GET /api/health.
 type HealthResponse struct {
@@ -303,9 +303,10 @@ type RulesConfig struct {
 	AISListExemptChannels []string            `json:"aislist_exempt_channels"`
 	URLRules              []URLRule           `json:"url_rules"`
 	AppLimits             []AppLimitRule      `json:"app_limits"`
-	Examinator            ExaminatorConfig    `json:"examinator"`
-	ExaminatorState       ExaminatorDayState  `json:"examinator_state"`
-	UpdatedAt             time.Time           `json:"updated_at"`
+	Examinator            ExaminatorConfig              `json:"examinator"`
+	ExaminatorState       ExaminatorDayState            `json:"examinator_state"`
+	ExaminatorScheduled   map[string]ExaminatorDayState `json:"examinator_scheduled,omitempty"`
+	UpdatedAt             time.Time                     `json:"updated_at"`
 }
 
 // RulesResponse is returned by GET /api/rules and POST /api/rules*.
@@ -337,16 +338,29 @@ type ExaminatorConfig struct {
 	WebhookSecret           string   `json:"webhook_secret,omitempty"`
 }
 
-// ExaminatorPingRecord stores one incoming Examinator submission or manual grant for today.
+// ExaminatorPingRecord stores one incoming Examinator submission or manual grant.
 type ExaminatorPingRecord struct {
 	At             time.Time `json:"at"`
 	Event          string    `json:"event"`
+	TargetDate     string    `json:"target_date,omitempty"`
 	QuestionsAdded int       `json:"questions_added"`
 	MinutesAdded   int       `json:"minutes_added"`
 	QuestionsTotal int       `json:"questions_total"`
 	EarnedMinutes  int       `json:"earned_minutes"`
 	SessionID      string    `json:"session_id,omitempty"`
 	Message        string    `json:"message,omitempty"`
+}
+
+// ExaminatorFutureAllowance summarizes earned/banked allowance for a future date (e.g. tomorrow).
+type ExaminatorFutureAllowance struct {
+	Date            string    `json:"date"`
+	QuestionsEarned int       `json:"questions_earned"`
+	EarnedMinutes   int       `json:"earned_minutes"`
+	BonusMinutes    int       `json:"bonus_minutes,omitempty"`
+	UnlockedToday   bool      `json:"unlocked_today,omitempty"`
+	LastPingAt      time.Time `json:"last_ping_at,omitempty"`
+	LastEvent       string    `json:"last_event,omitempty"`
+	LastMessage     string    `json:"last_message,omitempty"`
 }
 
 // ExaminatorDayState persists today's earned allowance and idempotency history.
@@ -368,19 +382,22 @@ type ExaminatorStatus struct {
 	Enabled                 bool                   `json:"enabled"`
 	EnforcementActive       bool                   `json:"enforcement_active"`
 	Locked                  bool                   `json:"locked"`
-	Date                    string                 `json:"date"`
-	QuestionsEarned         int                    `json:"questions_earned"`
-	MaxQuestionsPerDay      int                    `json:"max_questions_per_day"`
-	MinutesPerQuestion      int                    `json:"minutes_per_question"`
-	MaxDailyMinutes         int                    `json:"max_daily_minutes"`
-	EarnedMinutes           int                    `json:"earned_minutes"`
-	BonusMinutes            int                    `json:"bonus_minutes"`
-	EffectiveLimitMinutes   int                    `json:"effective_limit_minutes"`
-	UsedSeconds             int                    `json:"used_seconds"`
-	UsedMinutes             float64                `json:"used_minutes"`
-	RemainingSeconds        int                    `json:"remaining_seconds"`
-	UnlockedToday           bool                   `json:"unlocked_today"`
-	LockAction              string                 `json:"lock_action"`
+	Date                    string                      `json:"date"`
+	TargetDate              string                      `json:"target_date"`
+	QuestionsEarned         int                         `json:"questions_earned"`
+	MaxQuestionsPerDay      int                         `json:"max_questions_per_day"`
+	MinutesPerQuestion      int                         `json:"minutes_per_question"`
+	MaxDailyMinutes         int                         `json:"max_daily_minutes"`
+	EarnedMinutes           int                         `json:"earned_minutes"`
+	BonusMinutes            int                         `json:"bonus_minutes"`
+	EffectiveLimitMinutes   int                         `json:"effective_limit_minutes"`
+	UsedSeconds             int                         `json:"used_seconds"`
+	UsedMinutes             float64                     `json:"used_minutes"`
+	RemainingSeconds        int                         `json:"remaining_seconds"`
+	UnlockedToday           bool                        `json:"unlocked_today"`
+	Tomorrow                ExaminatorFutureAllowance   `json:"tomorrow"`
+	Upcoming                []ExaminatorFutureAllowance `json:"upcoming,omitempty"`
+	LockAction              string                      `json:"lock_action"`
 	ExaminatorURL           string                 `json:"examinator_url"`
 	ExemptApps              []string               `json:"exempt_apps"`
 	ReminderIntervalMinutes int                    `json:"reminder_interval_minutes"`
@@ -395,6 +412,7 @@ type ExaminatorStatus struct {
 // ExaminatorPingRequest is received by POST /api/examinator/ping.
 type ExaminatorPingRequest struct {
 	Event            string   `json:"event"`
+	TargetDate       string   `json:"target_date,omitempty"`
 	QuestionsCorrect *int     `json:"questions_correct,omitempty"`
 	Correct          *int     `json:"correct,omitempty"`
 	Score            *int     `json:"score,omitempty"`
@@ -412,6 +430,7 @@ type ExaminatorPingRequest struct {
 type ExaminatorPingResponse struct {
 	OK             bool             `json:"ok"`
 	Duplicate      bool             `json:"duplicate,omitempty"`
+	TargetDate     string           `json:"target_date"`
 	QuestionsAdded int              `json:"questions_added"`
 	MinutesAdded   int              `json:"minutes_added"`
 	Message        string           `json:"message"`
@@ -421,6 +440,7 @@ type ExaminatorPingResponse struct {
 // ExaminatorActionRequest is received by POST /api/rules/examinator.
 type ExaminatorActionRequest struct {
 	Action                  string    `json:"action"`
+	TargetDate              string    `json:"target_date,omitempty"`
 	Enabled                 *bool     `json:"enabled,omitempty"`
 	MaxQuestionsPerDay      *int      `json:"max_questions_per_day,omitempty"`
 	MinutesPerQuestion      *int      `json:"minutes_per_question,omitempty"`

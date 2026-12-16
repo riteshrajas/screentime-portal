@@ -253,6 +253,11 @@
             <div id="examinator-progress-fill" class="progress-fill limit-progress-fill is-muted" style="width: 0%"></div>
           </div>
 
+          <div id="examinator-tomorrow-banner" class="examinator-tomorrow-row">
+            <span id="examinator-tomorrow-text" class="examinator-tomorrow-text">Tomorrow: 0m banked (0 / 5 questions)</span>
+            <button id="btn-examinator-reset-tomorrow" class="btn-chip-action" type="button" hidden>Clear Tomorrow</button>
+          </div>
+
           <div class="examinator-actions-bar">
             <div class="examinator-quick-btns">
               <button id="btn-examinator-add-q" class="btn-chip-action" type="button">+1 Question</button>
@@ -316,7 +321,7 @@
             <button id="btn-copy-examinator-endpoint" class="btn-copy btn-xs" type="button">Copy Endpoint</button>
           </div>
           <code id="examinator-endpoint-code" class="settings-path-code">POST http://127.0.0.1:8787/api/examinator/ping</code>
-          <pre class="examinator-payload-sample">{ "event": "quiz_completed", "questions_correct": 5, "total_questions": 5, "session_id": "daily-1" }</pre>
+          <pre class="examinator-payload-sample">{ "event": "quiz_completed", "target_date": "2026-12-17", "questions_correct": 4, "total_questions": 5, "mode": "add", "session_id": "daily-1" }</pre>
         </div>
       </section>
 
@@ -586,7 +591,7 @@
             <p class="panel-subtitle">Installed version, folder location, and automatic release updates</p>
           </div>
           <div class="settings-meta-pills">
-            <span id="settings-version" class="device-badge">v1.2.0</span>
+            <span id="settings-version" class="device-badge">v1.2.1</span>
             <span id="update-status-badge" class="status-pill is-muted">Idle</span>
           </div>
         </div>

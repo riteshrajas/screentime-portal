@@ -92,6 +92,9 @@
     examinatorUsedText: document.getElementById('examinator-used-text'),
     examinatorRemainingText: document.getElementById('examinator-remaining-text'),
     examinatorProgressFill: document.getElementById('examinator-progress-fill'),
+    examinatorTomorrowBanner: document.getElementById('examinator-tomorrow-banner'),
+    examinatorTomorrowText: document.getElementById('examinator-tomorrow-text'),
+    btnExaminatorResetTomorrow: document.getElementById('btn-examinator-reset-tomorrow'),
     btnExaminatorAddQ: document.getElementById('btn-examinator-add-q'),
     btnExaminatorBonus30: document.getElementById('btn-examinator-bonus-30'),
     btnExaminatorUnlock: document.getElementById('btn-examinator-unlock'),
@@ -540,7 +543,7 @@
 
   function formatVersionLabel(ver) {
     const raw = String(ver || '').trim();
-    if (!raw) return 'v1.2.0';
+    if (!raw) return 'v1.2.1';
     return raw.charAt(0).toLowerCase() === 'v' ? raw : 'v' + raw;
   }
 
@@ -1734,6 +1737,29 @@
 
     els.btnExaminatorUnlock.textContent = unlocked ? 'Re-lock' : 'Unlock Today';
 
+    if (els.examinatorTomorrowBanner && els.examinatorTomorrowText) {
+      const tom = ex.tomorrow || {};
+      const tomDate = tom.date || ex.target_date || '';
+      const tomQ = Math.max(0, Number(tom.questions_earned) || 0);
+      const tomMins = Math.max(0, Number(tom.earned_minutes) || 0) + Math.max(0, Number(tom.bonus_minutes) || 0);
+      const dateSuffix = tomDate ? ' (' + tomDate + ')' : '';
+      if (tomQ > 0 || tomMins > 0) {
+        els.examinatorTomorrowBanner.classList.add('has-banked');
+        els.examinatorTomorrowText.textContent =
+          'Tomorrow' + dateSuffix + ': ' + formatDurationHM(tomMins * 60) + ' banked (' + tomQ + ' / ' + qMax + ' questions)';
+        if (els.btnExaminatorResetTomorrow) {
+          els.btnExaminatorResetTomorrow.hidden = false;
+        }
+      } else {
+        els.examinatorTomorrowBanner.classList.remove('has-banked');
+        els.examinatorTomorrowText.textContent =
+          'Tomorrow' + dateSuffix + ': 0m banked (0 / ' + qMax + ' questions)';
+        if (els.btnExaminatorResetTomorrow) {
+          els.btnExaminatorResetTomorrow.hidden = true;
+        }
+      }
+    }
+
     const lastPing = formatTimestampShort(ex.last_ping_at);
     if (lastPing) {
       const msgPart = ex.last_message ? ' · ' + ex.last_message : '';
@@ -2197,7 +2223,7 @@
     const s = state.settings;
     const st = state.status;
 
-    const rawVer = (s && s.version) || (st && st.version) || '1.2.0';
+    const rawVer = (s && s.version) || (st && st.version) || '1.2.1';
     els.settingsVersion.textContent = formatVersionLabel(rawVer);
 
     const installDir = (s && s.install_dir) || (st && st.install_dir) || '';
@@ -2956,6 +2982,19 @@
           { action: 'reset_today' },
           els.btnExaminatorReset,
           'Reset today\'s Examinator progress to 0.'
+        );
+      });
+    }
+
+    if (els.btnExaminatorResetTomorrow) {
+      els.btnExaminatorResetTomorrow.addEventListener('click', function () {
+        const tom = state.rules && state.rules.examinator && state.rules.examinator.tomorrow;
+        const tomDate = (tom && tom.date) || (state.rules && state.rules.examinator && state.rules.examinator.target_date) || '';
+        if (!tomDate) return;
+        submitExaminatorAction(
+          { action: 'reset_today', target_date: tomDate },
+          els.btnExaminatorResetTomorrow,
+          'Cleared banked Examinator allowance for ' + tomDate + '.'
         );
       });
     }

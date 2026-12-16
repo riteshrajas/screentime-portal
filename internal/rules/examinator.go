@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/url"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -103,6 +104,50 @@ func normalizeExaminatorDayState(st *model.ExaminatorDayState) {
 	}
 }
 
+func normalizeExaminatorScheduled(sched *map[string]model.ExaminatorDayState) {
+	if *sched == nil {
+		return
+	}
+	cleaned := make(map[string]model.ExaminatorDayState, len(*sched))
+	for dateKey, st := range *sched {
+		k := strings.TrimSpace(dateKey)
+		if k == "" {
+			continue
+		}
+		if _, err := time.Parse("2006-01-02", k); err != nil {
+			continue
+		}
+		st.Date = k
+		normalizeExaminatorDayState(&st)
+		cleaned[k] = st
+	}
+	if len(cleaned) == 0 {
+		*sched = nil
+		return
+	}
+	*sched = cleaned
+}
+
+func resolveExaminatorTargetDate(raw string, now time.Time) (string, error) {
+	today := now.Format("2006-01-02")
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return today, nil
+	}
+	parsed, err := time.Parse("2006-01-02", trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid target_date %q (expected YYYY-MM-DD)", raw)
+	}
+	todayMidnight, _ := time.Parse("2006-01-02", today)
+	if parsed.Before(todayMidnight) {
+		return "", fmt.Errorf("target_date %q cannot be in the past (today is %s)", trimmed, today)
+	}
+	if parsed.After(todayMidnight.AddDate(1, 0, 0)) {
+		return "", fmt.Errorf("target_date %q is too far in the future", trimmed)
+	}
+	return trimmed, nil
+}
+
 func sanitizeAppNameList(list []string) []string {
 	seen := make(map[string]bool, len(list))
 	out := make([]string, 0, len(list))
@@ -145,9 +190,34 @@ func validateExaminatorURL(raw string) (string, error) {
 
 func (m *Manager) rolloverExaminatorLocked(today string) {
 	if m.cfg.ExaminatorState.Date == today {
+		m.prunePastScheduledLocked(today)
 		return
 	}
+	if m.cfg.ExaminatorScheduled != nil {
+		if scheduled, ok := m.cfg.ExaminatorScheduled[today]; ok {
+			scheduled.Date = today
+			normalizeExaminatorDayState(&scheduled)
+			m.cfg.ExaminatorState = scheduled
+			m.prunePastScheduledLocked(today)
+			return
+		}
+	}
 	m.cfg.ExaminatorState = defaultExaminatorDayState(today)
+	m.prunePastScheduledLocked(today)
+}
+
+func (m *Manager) prunePastScheduledLocked(today string) {
+	if len(m.cfg.ExaminatorScheduled) == 0 {
+		return
+	}
+	for dateKey := range m.cfg.ExaminatorScheduled {
+		if dateKey <= today {
+			delete(m.cfg.ExaminatorScheduled, dateKey)
+		}
+	}
+	if len(m.cfg.ExaminatorScheduled) == 0 {
+		m.cfg.ExaminatorScheduled = nil
+	}
 }
 
 // HasExaminatorWebhookSecret reports whether a shared webhook secret is configured.
@@ -256,12 +326,18 @@ func (m *Manager) BuildExaminatorStatus(usedSecondsByApp map[string]int, now tim
 
 func (m *Manager) buildExaminatorStatusLocked(usedSecondsByApp map[string]int, now time.Time) model.ExaminatorStatus {
 	today := now.Format("2006-01-02")
+	tomorrowDate := now.AddDate(0, 0, 1).Format("2006-01-02")
 	cfg := m.cfg.Examinator
 	normalizeExaminatorConfig(&cfg)
 
 	st := m.cfg.ExaminatorState
 	if st.Date != today {
-		st = defaultExaminatorDayState(today)
+		if sched, ok := m.cfg.ExaminatorScheduled[today]; ok {
+			st = sched
+			st.Date = today
+		} else {
+			st = defaultExaminatorDayState(today)
+		}
 	}
 	normalizeExaminatorDayState(&st)
 
@@ -292,11 +368,34 @@ func (m *Manager) buildExaminatorStatusLocked(usedSecondsByApp map[string]int, n
 	historyCopy := make([]model.ExaminatorPingRecord, len(st.PingHistory))
 	copy(historyCopy, st.PingHistory)
 
+	tomorrow := model.ExaminatorFutureAllowance{Date: tomorrowDate}
+	if schedTom, ok := m.cfg.ExaminatorScheduled[tomorrowDate]; ok {
+		tomorrow = toFutureAllowance(tomorrowDate, schedTom)
+	}
+
+	var upcoming []model.ExaminatorFutureAllowance
+	if len(m.cfg.ExaminatorScheduled) > 0 {
+		dates := make([]string, 0, len(m.cfg.ExaminatorScheduled))
+		for d := range m.cfg.ExaminatorScheduled {
+			if d > today {
+				dates = append(dates, d)
+			}
+		}
+		sort.Strings(dates)
+		for _, d := range dates {
+			s := m.cfg.ExaminatorScheduled[d]
+			if s.QuestionsEarned > 0 || s.EarnedMinutes > 0 || s.BonusMinutes > 0 || s.UnlockedToday {
+				upcoming = append(upcoming, toFutureAllowance(d, s))
+			}
+		}
+	}
+
 	return model.ExaminatorStatus{
 		Enabled:                 cfg.Enabled,
 		EnforcementActive:       enforcementActive,
 		Locked:                  locked,
 		Date:                    today,
+		TargetDate:              tomorrowDate,
 		QuestionsEarned:         st.QuestionsEarned,
 		MaxQuestionsPerDay:      cfg.MaxQuestionsPerDay,
 		MinutesPerQuestion:      cfg.MinutesPerQuestion,
@@ -308,6 +407,8 @@ func (m *Manager) buildExaminatorStatusLocked(usedSecondsByApp map[string]int, n
 		UsedMinutes:             math.Round(float64(usedSec)/60.0*10) / 10,
 		RemainingSeconds:        remSec,
 		UnlockedToday:           st.UnlockedToday,
+		Tomorrow:                tomorrow,
+		Upcoming:                upcoming,
 		LockAction:              cfg.LockAction,
 		ExaminatorURL:           cfg.ExaminatorURL,
 		ExemptApps:              exemptCopy,
@@ -321,12 +422,30 @@ func (m *Manager) buildExaminatorStatusLocked(usedSecondsByApp map[string]int, n
 	}
 }
 
+func toFutureAllowance(date string, st model.ExaminatorDayState) model.ExaminatorFutureAllowance {
+	return model.ExaminatorFutureAllowance{
+		Date:            date,
+		QuestionsEarned: st.QuestionsEarned,
+		EarnedMinutes:   st.EarnedMinutes,
+		BonusMinutes:    st.BonusMinutes,
+		UnlockedToday:   st.UnlockedToday,
+		LastPingAt:      st.LastPingAt,
+		LastEvent:       st.LastEvent,
+		LastMessage:     st.LastMessage,
+	}
+}
+
 // ApplyExaminatorPing records an incoming webhook ping from Examinator.
 func (m *Manager) ApplyExaminatorPing(req model.ExaminatorPingRequest, usedSecondsByApp map[string]int, now time.Time) (model.ExaminatorPingResponse, error) {
 	if now.IsZero() {
 		now = time.Now()
 	}
 	today := now.Format("2006-01-02")
+	targetDate, err := resolveExaminatorTargetDate(req.TargetDate, now)
+	if err != nil {
+		return model.ExaminatorPingResponse{}, err
+	}
+	isFuture := targetDate > today
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -334,47 +453,41 @@ func (m *Manager) ApplyExaminatorPing(req model.ExaminatorPingRequest, usedSecon
 	normalizeExaminatorConfig(&m.cfg.Examinator)
 	m.rolloverExaminatorLocked(today)
 
-	sessionID := strings.TrimSpace(req.SessionID)
-	if sessionID != "" {
-		for _, prev := range m.cfg.ExaminatorState.ProcessedSessions {
-			if prev == sessionID {
-				st := m.buildExaminatorStatusLocked(usedSecondsByApp, now)
-				return model.ExaminatorPingResponse{
-					OK:         true,
-					Duplicate:  true,
-					Message:    fmt.Sprintf("Duplicate session_id %q ignored (already recorded today).", sessionID),
-					Examinator: st,
-				}, nil
-			}
-		}
-	}
-
 	event := strings.ToLower(strings.TrimSpace(req.Event))
 	if event == "" {
 		event = "quiz_completed"
 	}
 
-	if req.Enable != nil {
-		m.cfg.Examinator.Enabled = *req.Enable
-	}
+	sessionID := strings.TrimSpace(req.SessionID)
 
-	cfg := m.cfg.Examinator
-	st := &m.cfg.ExaminatorState
-
-	if event == "reset" {
-		st.QuestionsEarned = 0
-		st.EarnedMinutes = 0
-		st.BonusMinutes = 0
-		st.UnlockedToday = false
-		st.ProcessedSessions = []string{}
-		st.LastPingAt = now.UTC()
-		st.LastEvent = event
-		st.LastMessage = strings.TrimSpace(req.Message)
-		appendExaminatorHistory(st, model.ExaminatorPingRecord{
-			At:        now.UTC(),
-			Event:     event,
-			SessionID: sessionID,
-			Message:   st.LastMessage,
+	// test_ping records connectivity without modifying any day's earned minutes.
+	if event == "test_ping" {
+		if sessionID != "" && containsString(m.cfg.ExaminatorState.ProcessedSessions, sessionID) {
+			st := m.buildExaminatorStatusLocked(usedSecondsByApp, now)
+			return model.ExaminatorPingResponse{
+				OK:         true,
+				Duplicate:  true,
+				TargetDate: targetDate,
+				Message:    fmt.Sprintf("Duplicate test_ping session_id %q ignored.", sessionID),
+				Examinator: st,
+			}, nil
+		}
+		if req.Enable != nil {
+			m.cfg.Examinator.Enabled = *req.Enable
+		}
+		todaySt := &m.cfg.ExaminatorState
+		todaySt.LastPingAt = now.UTC()
+		todaySt.LastEvent = event
+		todaySt.LastMessage = strings.TrimSpace(req.Message)
+		if sessionID != "" {
+			appendSessionID(todaySt, sessionID)
+		}
+		appendExaminatorHistory(todaySt, model.ExaminatorPingRecord{
+			At:         now.UTC(),
+			Event:      event,
+			TargetDate: targetDate,
+			SessionID:  sessionID,
+			Message:    todaySt.LastMessage,
 		})
 		if err := m.saveLocked(now); err != nil {
 			return model.ExaminatorPingResponse{}, err
@@ -382,7 +495,76 @@ func (m *Manager) ApplyExaminatorPing(req model.ExaminatorPingRequest, usedSecon
 		status := m.buildExaminatorStatusLocked(usedSecondsByApp, now)
 		return model.ExaminatorPingResponse{
 			OK:         true,
-			Message:    "Examinator daily earned time reset to 0m.",
+			TargetDate: targetDate,
+			Message:    "Test ping received by ScreenTime Portal.",
+			Examinator: status,
+		}, nil
+	}
+
+	var targetBucket model.ExaminatorDayState
+	if isFuture {
+		if existing, ok := m.cfg.ExaminatorScheduled[targetDate]; ok {
+			targetBucket = existing
+			normalizeExaminatorDayState(&targetBucket)
+		} else {
+			targetBucket = defaultExaminatorDayState(targetDate)
+		}
+	} else {
+		targetBucket = m.cfg.ExaminatorState
+	}
+
+	if sessionID != "" && containsString(targetBucket.ProcessedSessions, sessionID) {
+		st := m.buildExaminatorStatusLocked(usedSecondsByApp, now)
+		return model.ExaminatorPingResponse{
+			OK:         true,
+			Duplicate:  true,
+			TargetDate: targetDate,
+			Message:    fmt.Sprintf("Duplicate session_id %q ignored (already recorded for %s).", sessionID, targetDate),
+			Examinator: st,
+		}, nil
+	}
+
+	if req.Enable != nil {
+		m.cfg.Examinator.Enabled = *req.Enable
+	}
+
+	cfg := m.cfg.Examinator
+	msgTrimmed := strings.TrimSpace(req.Message)
+
+	if event == "reset" {
+		if isFuture {
+			if m.cfg.ExaminatorScheduled != nil {
+				delete(m.cfg.ExaminatorScheduled, targetDate)
+				if len(m.cfg.ExaminatorScheduled) == 0 {
+					m.cfg.ExaminatorScheduled = nil
+				}
+			}
+		} else {
+			m.cfg.ExaminatorState = defaultExaminatorDayState(today)
+		}
+		todaySt := &m.cfg.ExaminatorState
+		todaySt.LastPingAt = now.UTC()
+		todaySt.LastEvent = event
+		todaySt.LastMessage = msgTrimmed
+		appendExaminatorHistory(todaySt, model.ExaminatorPingRecord{
+			At:         now.UTC(),
+			Event:      event,
+			TargetDate: targetDate,
+			SessionID:  sessionID,
+			Message:    msgTrimmed,
+		})
+		if err := m.saveLocked(now); err != nil {
+			return model.ExaminatorPingResponse{}, err
+		}
+		status := m.buildExaminatorStatusLocked(usedSecondsByApp, now)
+		resetMsg := fmt.Sprintf("Examinator earned time for %s reset to 0m.", targetDate)
+		if !isFuture {
+			resetMsg = "Examinator daily earned time reset to 0m."
+		}
+		return model.ExaminatorPingResponse{
+			OK:         true,
+			TargetDate: targetDate,
+			Message:    resetMsg,
 			Examinator: status,
 		}, nil
 	}
@@ -445,8 +627,8 @@ func (m *Manager) ApplyExaminatorPing(req model.ExaminatorPingRequest, usedSecon
 		mode = "add"
 	}
 
-	prevQ := st.QuestionsEarned
-	prevMin := st.EarnedMinutes
+	prevQ := targetBucket.QuestionsEarned
+	prevMin := targetBucket.EarnedMinutes
 	var nextQ, nextMin int
 
 	switch mode {
@@ -491,42 +673,66 @@ func (m *Manager) ApplyExaminatorPing(req model.ExaminatorPingRequest, usedSecon
 		minAdded = 0
 	}
 
-	st.QuestionsEarned = nextQ
-	st.EarnedMinutes = nextMin
-	st.LastPingAt = now.UTC()
-	st.LastEvent = event
-	st.LastMessage = strings.TrimSpace(req.Message)
+	targetBucket.QuestionsEarned = nextQ
+	targetBucket.EarnedMinutes = nextMin
+	targetBucket.LastPingAt = now.UTC()
+	targetBucket.LastEvent = event
+	targetBucket.LastMessage = msgTrimmed
 
 	if sessionID != "" {
-		st.ProcessedSessions = append(st.ProcessedSessions, sessionID)
-		if len(st.ProcessedSessions) > maxExaminatorSessions {
-			st.ProcessedSessions = st.ProcessedSessions[len(st.ProcessedSessions)-maxExaminatorSessions:]
-		}
+		appendSessionID(&targetBucket, sessionID)
 	}
 
-	appendExaminatorHistory(st, model.ExaminatorPingRecord{
+	rec := model.ExaminatorPingRecord{
 		At:             now.UTC(),
 		Event:          event,
+		TargetDate:     targetDate,
 		QuestionsAdded: qAdded,
 		MinutesAdded:   minAdded,
 		QuestionsTotal: nextQ,
 		EarnedMinutes:  nextMin,
 		SessionID:      sessionID,
-		Message:        st.LastMessage,
-	})
+		Message:        msgTrimmed,
+	}
+	appendExaminatorHistory(&targetBucket, rec)
+
+	if isFuture {
+		if m.cfg.ExaminatorScheduled == nil {
+			m.cfg.ExaminatorScheduled = make(map[string]model.ExaminatorDayState)
+		}
+		m.cfg.ExaminatorScheduled[targetDate] = targetBucket
+
+		// Also log the incoming ping in today's activity feed without modifying today's allowance.
+		todaySt := &m.cfg.ExaminatorState
+		todaySt.LastPingAt = now.UTC()
+		todaySt.LastEvent = event
+		todaySt.LastMessage = msgTrimmed
+		appendExaminatorHistory(todaySt, rec)
+	} else {
+		m.cfg.ExaminatorState = targetBucket
+	}
 
 	if err := m.saveLocked(now); err != nil {
 		return model.ExaminatorPingResponse{}, err
 	}
 
 	status := m.buildExaminatorStatusLocked(usedSecondsByApp, now)
-	respMsg := fmt.Sprintf("Recorded %d/%d questions (%d min earned today).", nextQ, cfg.MaxQuestionsPerDay, nextMin)
-	if minAdded > 0 {
-		respMsg = fmt.Sprintf("Added +%d min from Examinator (%d/%d questions, %d min total today).", minAdded, nextQ, cfg.MaxQuestionsPerDay, nextMin)
+	var respMsg string
+	if isFuture {
+		respMsg = fmt.Sprintf("Banked %d min for %s (%d/%d questions).", nextMin, targetDate, nextQ, cfg.MaxQuestionsPerDay)
+		if minAdded > 0 {
+			respMsg = fmt.Sprintf("Banked +%d min for %s (%d/%d questions, %d min total for %s).", minAdded, targetDate, nextQ, cfg.MaxQuestionsPerDay, nextMin, targetDate)
+		}
+	} else {
+		respMsg = fmt.Sprintf("Recorded %d/%d questions (%d min earned today).", nextQ, cfg.MaxQuestionsPerDay, nextMin)
+		if minAdded > 0 {
+			respMsg = fmt.Sprintf("Added +%d min from Examinator (%d/%d questions, %d min total today).", minAdded, nextQ, cfg.MaxQuestionsPerDay, nextMin)
+		}
 	}
 
 	return model.ExaminatorPingResponse{
 		OK:             true,
+		TargetDate:     targetDate,
 		QuestionsAdded: qAdded,
 		MinutesAdded:   minAdded,
 		Message:        respMsg,
@@ -605,58 +811,119 @@ func (m *Manager) ApplyExaminatorAction(req model.ExaminatorActionRequest, now t
 		}
 
 	case "grant":
+		targetDate, err := resolveExaminatorTargetDate(req.TargetDate, now)
+		if err != nil {
+			return err
+		}
+		isFuture := targetDate > today
 		cfg := m.cfg.Examinator
-		st := &m.cfg.ExaminatorState
+		var targetBucket model.ExaminatorDayState
+		if isFuture {
+			if existing, ok := m.cfg.ExaminatorScheduled[targetDate]; ok {
+				targetBucket = existing
+				normalizeExaminatorDayState(&targetBucket)
+			} else {
+				targetBucket = defaultExaminatorDayState(targetDate)
+			}
+		} else {
+			targetBucket = m.cfg.ExaminatorState
+		}
+
 		qAdded := 0
 		mAdded := 0
 		if req.Questions != nil && *req.Questions > 0 {
-			nextQ := st.QuestionsEarned + *req.Questions
+			nextQ := targetBucket.QuestionsEarned + *req.Questions
 			if nextQ > cfg.MaxQuestionsPerDay {
 				nextQ = cfg.MaxQuestionsPerDay
 			}
-			qAdded = nextQ - st.QuestionsEarned
-			nextMin := st.EarnedMinutes + (*req.Questions * cfg.MinutesPerQuestion)
+			qAdded = nextQ - targetBucket.QuestionsEarned
+			nextMin := targetBucket.EarnedMinutes + (*req.Questions * cfg.MinutesPerQuestion)
 			if nextMin > cfg.MaxDailyMinutes {
 				nextMin = cfg.MaxDailyMinutes
 			}
-			mAdded = nextMin - st.EarnedMinutes
-			st.QuestionsEarned = nextQ
-			st.EarnedMinutes = nextMin
+			mAdded = nextMin - targetBucket.EarnedMinutes
+			targetBucket.QuestionsEarned = nextQ
+			targetBucket.EarnedMinutes = nextMin
 		}
 		if req.BonusMinutes != nil && *req.BonusMinutes > 0 {
 			if *req.BonusMinutes > 1440 {
 				return fmt.Errorf("bonus_minutes must be <= 1440")
 			}
-			st.BonusMinutes += *req.BonusMinutes
+			targetBucket.BonusMinutes += *req.BonusMinutes
 			mAdded += *req.BonusMinutes
 		}
 		if qAdded == 0 && mAdded == 0 {
 			return fmt.Errorf("questions or bonus_minutes > 0 is required")
 		}
-		st.LastPingAt = now.UTC()
-		st.LastEvent = "manual_grant"
-		st.LastMessage = strings.TrimSpace(req.Message)
-		appendExaminatorHistory(st, model.ExaminatorPingRecord{
+		targetBucket.LastPingAt = now.UTC()
+		targetBucket.LastEvent = "manual_grant"
+		targetBucket.LastMessage = strings.TrimSpace(req.Message)
+		rec := model.ExaminatorPingRecord{
 			At:             now.UTC(),
 			Event:          "manual_grant",
+			TargetDate:     targetDate,
 			QuestionsAdded: qAdded,
 			MinutesAdded:   mAdded,
-			QuestionsTotal: st.QuestionsEarned,
-			EarnedMinutes:  st.EarnedMinutes + st.BonusMinutes,
-			Message:        st.LastMessage,
-		})
+			QuestionsTotal: targetBucket.QuestionsEarned,
+			EarnedMinutes:  targetBucket.EarnedMinutes + targetBucket.BonusMinutes,
+			Message:        targetBucket.LastMessage,
+		}
+		appendExaminatorHistory(&targetBucket, rec)
+
+		if isFuture {
+			if m.cfg.ExaminatorScheduled == nil {
+				m.cfg.ExaminatorScheduled = make(map[string]model.ExaminatorDayState)
+			}
+			m.cfg.ExaminatorScheduled[targetDate] = targetBucket
+			todaySt := &m.cfg.ExaminatorState
+			todaySt.LastPingAt = now.UTC()
+			todaySt.LastEvent = "manual_grant"
+			todaySt.LastMessage = targetBucket.LastMessage
+			appendExaminatorHistory(todaySt, rec)
+		} else {
+			m.cfg.ExaminatorState = targetBucket
+		}
 
 	case "unlock_today":
 		m.cfg.ExaminatorState.UnlockedToday = true
 	case "relock_today":
 		m.cfg.ExaminatorState.UnlockedToday = false
 	case "reset_today":
-		m.cfg.ExaminatorState = defaultExaminatorDayState(today)
+		targetDate, err := resolveExaminatorTargetDate(req.TargetDate, now)
+		if err != nil {
+			return err
+		}
+		if targetDate > today {
+			if m.cfg.ExaminatorScheduled != nil {
+				delete(m.cfg.ExaminatorScheduled, targetDate)
+				if len(m.cfg.ExaminatorScheduled) == 0 {
+					m.cfg.ExaminatorScheduled = nil
+				}
+			}
+		} else {
+			m.cfg.ExaminatorState = defaultExaminatorDayState(today)
+		}
 	default:
 		return fmt.Errorf("invalid examinator action %q", req.Action)
 	}
 
 	return m.saveLocked(now)
+}
+
+func containsString(list []string, target string) bool {
+	for _, s := range list {
+		if s == target {
+			return true
+		}
+	}
+	return false
+}
+
+func appendSessionID(st *model.ExaminatorDayState, sessionID string) {
+	st.ProcessedSessions = append(st.ProcessedSessions, sessionID)
+	if len(st.ProcessedSessions) > maxExaminatorSessions {
+		st.ProcessedSessions = st.ProcessedSessions[len(st.ProcessedSessions)-maxExaminatorSessions:]
+	}
 }
 
 func appendExaminatorHistory(st *model.ExaminatorDayState, rec model.ExaminatorPingRecord) {

@@ -2496,6 +2496,33 @@ html[data-theme="dark"] .icon-moon {
   color: var(--text-muted);
 }
 
+.examinator-tomorrow-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.examinator-tomorrow-row.has-banked {
+  border-color: rgba(15, 118, 110, 0.28);
+  background: var(--accent-teal-soft);
+}
+
+.examinator-tomorrow-text {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.examinator-tomorrow-row.has-banked .examinator-tomorrow-text {
+  color: var(--accent-teal-text);
+}
+
 .examinator-config-form {
   display: flex;
   flex-direction: column;
