@@ -19,6 +19,7 @@
     rules: null,
     settings: null,
     updateUrlDirty: false,
+    examinatorDirty: false,
     datalistSignature: '',
     fallbackAllCount: 0,
     isFetching: false,
@@ -82,6 +83,34 @@
     btnAddAppLimit: document.getElementById('btn-add-app-limit'),
     appLimitError: document.getElementById('app-limit-error'),
     appLimitsList: document.getElementById('app-limits-list'),
+
+    examinatorStatePill: document.getElementById('examinator-state-pill'),
+    examinatorSubtitle: document.getElementById('examinator-subtitle'),
+    toggleExaminatorEnabled: document.getElementById('toggle-examinator-enabled'),
+    examinatorQuestionsText: document.getElementById('examinator-questions-text'),
+    examinatorEarnedText: document.getElementById('examinator-earned-text'),
+    examinatorUsedText: document.getElementById('examinator-used-text'),
+    examinatorRemainingText: document.getElementById('examinator-remaining-text'),
+    examinatorProgressFill: document.getElementById('examinator-progress-fill'),
+    btnExaminatorAddQ: document.getElementById('btn-examinator-add-q'),
+    btnExaminatorBonus30: document.getElementById('btn-examinator-bonus-30'),
+    btnExaminatorUnlock: document.getElementById('btn-examinator-unlock'),
+    btnExaminatorReset: document.getElementById('btn-examinator-reset'),
+    examinatorLastPing: document.getElementById('examinator-last-ping'),
+    examinatorConfigForm: document.getElementById('examinator-config-form'),
+    inputExaminatorMaxQ: document.getElementById('input-examinator-max-q'),
+    inputExaminatorMinsPerQ: document.getElementById('input-examinator-mins-per-q'),
+    inputExaminatorMaxMins: document.getElementById('input-examinator-max-mins'),
+    inputExaminatorReminder: document.getElementById('input-examinator-reminder'),
+    selectExaminatorLockAction: document.getElementById('select-examinator-lock-action'),
+    inputExaminatorUrl: document.getElementById('input-examinator-url'),
+    inputExaminatorExempt: document.getElementById('input-examinator-exempt'),
+    inputExaminatorSecret: document.getElementById('input-examinator-secret'),
+    btnSaveExaminator: document.getElementById('btn-save-examinator'),
+    btnClearExaminatorSecret: document.getElementById('btn-clear-examinator-secret'),
+    examinatorFeedback: document.getElementById('examinator-feedback'),
+    btnCopyExaminatorEndpoint: document.getElementById('btn-copy-examinator-endpoint'),
+    examinatorEndpointCode: document.getElementById('examinator-endpoint-code'),
 
     rulesExtHint: document.getElementById('rules-ext-hint'),
     rulesExtHintText: document.getElementById('rules-ext-hint-text'),
@@ -511,7 +540,7 @@
 
   function formatVersionLabel(ver) {
     const raw = String(ver || '').trim();
-    if (!raw) return 'v1.1.1';
+    if (!raw) return 'v1.2.0';
     return raw.charAt(0).toLowerCase() === 'v' ? raw : 'v' + raw;
   }
 
@@ -1631,8 +1660,112 @@
   /* ---------------- Wave 2: Limits, Website Controls & Settings Rendering ---------------- */
 
   function renderLimitsAndRulesSection() {
+    renderExaminatorCard();
     renderAppLimitsCard();
     renderWebsiteRulesCard();
+  }
+
+  function renderExaminatorCard() {
+    if (!els.examinatorStatePill) return;
+    const rules = state.rules || {};
+    const ex = rules.examinator || {};
+    const enabled = Boolean(ex.enabled);
+    const unlocked = Boolean(ex.unlocked_today);
+    const locked = Boolean(ex.locked);
+    const qEarned = Math.max(0, Number(ex.questions_earned) || 0);
+    const qMax = Math.max(1, Number(ex.max_questions_per_day) || 5);
+    const minsPerQ = Math.max(1, Number(ex.minutes_per_question) || 60);
+    const maxDailyMins = Math.max(1, Number(ex.max_daily_minutes) || 300);
+    const effectiveMins = Math.max(0, Number(ex.effective_limit_minutes) || 0);
+    const usedSecs = Math.max(0, Number(ex.used_seconds) || 0);
+    const remSecs = Math.max(0, Number(ex.remaining_seconds) || 0);
+
+    els.toggleExaminatorEnabled.checked = enabled;
+    els.toggleExaminatorEnabled.setAttribute('aria-checked', enabled ? 'true' : 'false');
+
+    if (!enabled) {
+      els.examinatorStatePill.textContent = 'Paused';
+      els.examinatorStatePill.className = 'status-pill is-muted';
+      els.examinatorSubtitle.textContent =
+        'Off — toggle ON to require Examinator questions (' + minsPerQ + 'm/question, max ' + formatDurationHM(maxDailyMins * 60) + '/day)';
+    } else if (unlocked) {
+      els.examinatorStatePill.textContent = 'Unlocked Today';
+      els.examinatorStatePill.className = 'status-pill is-online';
+      els.examinatorSubtitle.textContent = 'Unlocked for today by parent override';
+    } else if (locked) {
+      els.examinatorStatePill.textContent = 'Locked';
+      els.examinatorStatePill.className = 'status-pill is-error';
+      els.examinatorSubtitle.textContent =
+        effectiveMins === 0
+          ? 'Locked until Examinator questions are passed (' + qEarned + '/' + qMax + ' today)'
+          : 'Locked — today\'s earned screen time (' + formatDurationHM(effectiveMins * 60) + ') is used up';
+    } else {
+      els.examinatorStatePill.textContent = 'Active';
+      els.examinatorStatePill.className = 'status-pill is-teal';
+      els.examinatorSubtitle.textContent =
+        formatDurationHM(remSecs) + ' earned screen time left today (' + qEarned + '/' + qMax + ' questions)';
+    }
+
+    els.examinatorQuestionsText.textContent = qEarned + ' / ' + qMax;
+    els.examinatorEarnedText.textContent = formatDurationHM(effectiveMins * 60);
+    els.examinatorUsedText.textContent = formatDurationHM(usedSecs);
+    els.examinatorRemainingText.textContent = unlocked ? 'Unlocked' : formatDurationHM(remSecs);
+
+    let barPct = 0;
+    let barClass = 'progress-fill limit-progress-fill is-muted';
+    if (unlocked) {
+      barPct = 100;
+      barClass = 'progress-fill limit-progress-fill is-unlocked';
+    } else if (effectiveMins > 0) {
+      barPct = Math.min(100, Math.max(0, (usedSecs / (effectiveMins * 60)) * 100));
+      if (locked) {
+        barClass = 'progress-fill limit-progress-fill is-exceeded';
+      } else if (barPct >= 80) {
+        barClass = 'progress-fill limit-progress-fill is-warn';
+      } else {
+        barClass = 'progress-fill limit-progress-fill is-ok';
+      }
+    } else if (enabled && locked) {
+      barPct = 100;
+      barClass = 'progress-fill limit-progress-fill is-exceeded';
+    }
+    els.examinatorProgressFill.className = barClass;
+    els.examinatorProgressFill.style.width = barPct + '%';
+
+    els.btnExaminatorUnlock.textContent = unlocked ? 'Re-lock' : 'Unlock Today';
+
+    const lastPing = formatTimestampShort(ex.last_ping_at);
+    if (lastPing) {
+      const msgPart = ex.last_message ? ' · ' + ex.last_message : '';
+      els.examinatorLastPing.textContent = 'Last ping: ' + lastPing + msgPart;
+    } else {
+      els.examinatorLastPing.textContent = 'No Examinator ping yet today';
+    }
+
+    const activeEl = document.activeElement;
+    const editingForm = els.examinatorConfigForm && els.examinatorConfigForm.contains(activeEl);
+    if (!state.examinatorDirty && !editingForm) {
+      els.inputExaminatorMaxQ.value = String(qMax);
+      els.inputExaminatorMinsPerQ.value = String(minsPerQ);
+      els.inputExaminatorMaxMins.value = String(maxDailyMins);
+      els.inputExaminatorReminder.value = String(
+        typeof ex.reminder_interval_minutes === 'number' ? ex.reminder_interval_minutes : 30
+      );
+      els.selectExaminatorLockAction.value =
+        ex.lock_action === 'lock_screen' ? 'lock_screen' : 'close_apps';
+      els.inputExaminatorUrl.value = ex.examinator_url || '';
+      els.inputExaminatorExempt.value = Array.isArray(ex.exempt_apps)
+        ? ex.exempt_apps.join(', ')
+        : 'Examinator, ScreenTime Portal';
+      els.inputExaminatorSecret.value = '';
+      els.inputExaminatorSecret.placeholder = ex.has_webhook_secret
+        ? 'Secret set (enter new value to replace)'
+        : 'Optional shared secret';
+    }
+    els.btnClearExaminatorSecret.hidden = !ex.has_webhook_secret;
+
+    const port = (state.status && state.status.port) || 8787;
+    els.examinatorEndpointCode.textContent = 'POST http://127.0.0.1:' + port + '/api/examinator/ping';
   }
 
   function updateTrackedAppsDatalist(limits) {
@@ -2064,7 +2197,7 @@
     const s = state.settings;
     const st = state.status;
 
-    const rawVer = (s && s.version) || (st && st.version) || '1.1.1';
+    const rawVer = (s && s.version) || (st && st.version) || '1.2.0';
     els.settingsVersion.textContent = formatVersionLabel(rawVer);
 
     const installDir = (s && s.install_dir) || (st && st.install_dir) || '';
@@ -2245,6 +2378,35 @@
         els.btnRefreshAislist.disabled = false;
         els.btnRefreshAislist.textContent = 'Refresh List';
       }
+    }
+  }
+
+  async function submitExaminatorAction(payload, triggerEl, successMsg, revertFn) {
+    clearInlineMessage(els.examinatorFeedback);
+    if (triggerEl) triggerEl.disabled = true;
+    try {
+      const updated = await apiPostJson('/api/rules/examinator', payload);
+      state.examinatorDirty = false;
+      applyUpdatedRules(updated);
+      if (successMsg) {
+        showInlineMessage(els.examinatorFeedback, successMsg, false);
+      }
+      return true;
+    } catch (err) {
+      if (typeof revertFn === 'function') revertFn();
+      if (err instanceof AuthRequiredError) {
+        state.pinRequired = true;
+        showPinModal('');
+        return false;
+      }
+      showInlineMessage(
+        els.examinatorFeedback,
+        err && err.message ? err.message : 'Unable to update Examinator settings.',
+        true
+      );
+      return false;
+    } finally {
+      if (triggerEl) triggerEl.disabled = false;
     }
   }
 
@@ -2741,6 +2903,149 @@
         loadSummaryOnly();
       }
     });
+
+    if (els.toggleExaminatorEnabled) {
+      els.toggleExaminatorEnabled.addEventListener('change', function () {
+        const prev = state.rules && state.rules.examinator ? Boolean(state.rules.examinator.enabled) : false;
+        const nextVal = Boolean(els.toggleExaminatorEnabled.checked);
+        submitExaminatorAction(
+          { action: 'configure', enabled: nextVal },
+          els.toggleExaminatorEnabled,
+          nextVal ? 'Examinator enforcement enabled.' : 'Examinator enforcement paused.',
+          function () {
+            els.toggleExaminatorEnabled.checked = prev;
+          }
+        );
+      });
+    }
+
+    if (els.btnExaminatorAddQ) {
+      els.btnExaminatorAddQ.addEventListener('click', function () {
+        submitExaminatorAction(
+          { action: 'grant', questions: 1, message: 'Manual +1 question credit' },
+          els.btnExaminatorAddQ,
+          'Granted +1 Examinator question credit.'
+        );
+      });
+    }
+
+    if (els.btnExaminatorBonus30) {
+      els.btnExaminatorBonus30.addEventListener('click', function () {
+        submitExaminatorAction(
+          { action: 'grant', bonus_minutes: 30, message: 'Manual +30m bonus' },
+          els.btnExaminatorBonus30,
+          'Granted +30m bonus time.'
+        );
+      });
+    }
+
+    if (els.btnExaminatorUnlock) {
+      els.btnExaminatorUnlock.addEventListener('click', function () {
+        const unlocked = Boolean(state.rules && state.rules.examinator && state.rules.examinator.unlocked_today);
+        submitExaminatorAction(
+          { action: unlocked ? 'relock_today' : 'unlock_today' },
+          els.btnExaminatorUnlock,
+          unlocked ? 'Re-locked Examinator allowance for today.' : 'Unlocked screen time for today.'
+        );
+      });
+    }
+
+    if (els.btnExaminatorReset) {
+      els.btnExaminatorReset.addEventListener('click', function () {
+        submitExaminatorAction(
+          { action: 'reset_today' },
+          els.btnExaminatorReset,
+          'Reset today\'s Examinator progress to 0.'
+        );
+      });
+    }
+
+    if (els.examinatorConfigForm) {
+      els.examinatorConfigForm.addEventListener('input', function () {
+        state.examinatorDirty = true;
+        clearInlineMessage(els.examinatorFeedback);
+      });
+
+      els.examinatorConfigForm.addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        const maxQ = Number.parseInt(els.inputExaminatorMaxQ.value, 10);
+        const minsPerQ = Number.parseInt(els.inputExaminatorMinsPerQ.value, 10);
+        const maxMins = Number.parseInt(els.inputExaminatorMaxMins.value, 10);
+        const remMins = Number.parseInt(els.inputExaminatorReminder.value, 10);
+
+        if (Number.isNaN(maxQ) || maxQ < 1 || maxQ > 100) {
+          showInlineMessage(els.examinatorFeedback, 'Max questions/day must be between 1 and 100.', true);
+          return;
+        }
+        if (Number.isNaN(minsPerQ) || minsPerQ < 1 || minsPerQ > 1440) {
+          showInlineMessage(els.examinatorFeedback, 'Minutes per question must be between 1 and 1440.', true);
+          return;
+        }
+        if (Number.isNaN(maxMins) || maxMins < 1 || maxMins > 1440) {
+          showInlineMessage(els.examinatorFeedback, 'Max daily minutes must be between 1 and 1440.', true);
+          return;
+        }
+        if (Number.isNaN(remMins) || remMins < 0 || remMins > 240) {
+          showInlineMessage(els.examinatorFeedback, 'Reminder interval must be between 0 and 240 minutes.', true);
+          return;
+        }
+
+        const exemptApps = String(els.inputExaminatorExempt.value || '')
+          .split(',')
+          .map(function (s) { return s.trim(); })
+          .filter(Boolean);
+
+        const payload = {
+          action: 'configure',
+          max_questions_per_day: maxQ,
+          minutes_per_question: minsPerQ,
+          max_daily_minutes: maxMins,
+          reminder_interval_minutes: remMins,
+          lock_action: els.selectExaminatorLockAction.value,
+          examinator_url: String(els.inputExaminatorUrl.value || '').trim(),
+          exempt_apps: exemptApps,
+        };
+        const secretVal = String(els.inputExaminatorSecret.value || '').trim();
+        if (secretVal) {
+          payload.webhook_secret = secretVal;
+        }
+
+        const ok = await submitExaminatorAction(
+          payload,
+          els.btnSaveExaminator,
+          'Examinator rules saved.'
+        );
+        if (ok) {
+          els.inputExaminatorSecret.value = '';
+        }
+      });
+    }
+
+    if (els.btnClearExaminatorSecret) {
+      els.btnClearExaminatorSecret.addEventListener('click', function () {
+        submitExaminatorAction(
+          { action: 'configure', clear_webhook_secret: true },
+          els.btnClearExaminatorSecret,
+          'Webhook secret cleared.'
+        );
+      });
+    }
+
+    if (els.btnCopyExaminatorEndpoint) {
+      els.btnCopyExaminatorEndpoint.addEventListener('click', async function () {
+        const port = (state.status && state.status.port) || 8787;
+        const url = 'http://127.0.0.1:' + port + '/api/examinator/ping';
+        const ok = await copyText(url);
+        if (ok) {
+          els.btnCopyExaminatorEndpoint.textContent = 'Copied!';
+          els.btnCopyExaminatorEndpoint.classList.add('is-copied');
+          setTimeout(function () {
+            els.btnCopyExaminatorEndpoint.textContent = 'Copy Endpoint';
+            els.btnCopyExaminatorEndpoint.classList.remove('is-copied');
+          }, 1800);
+        }
+      });
+    }
 
     els.toggleEnforcement.addEventListener('change', function () {
       const prev = state.rules ? Boolean(state.rules.enforcement_enabled) : true;

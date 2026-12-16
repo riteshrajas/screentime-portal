@@ -2433,6 +2433,151 @@ html[data-theme="dark"] .icon-moon {
   color: var(--accent-teal-text);
 }
 
+/* Examinator Daily Allowance Card */
+.examinator-card {
+  gap: 14px;
+}
+
+.examinator-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.examinator-summary-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.examinator-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.examinator-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.examinator-metric-val {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.examinator-actions-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.examinator-quick-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.examinator-last-ping {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.examinator-config-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.examinator-config-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.examinator-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.examinator-field-wide {
+  grid-column: span 2;
+}
+
+.examinator-form-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.examinator-webhook-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.examinator-webhook-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.examinator-payload-sample {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow-x: auto;
+  white-space: pre;
+}
+
+@media (max-width: 859px) {
+  .examinator-metrics-row,
+  .examinator-config-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .examinator-field-wide {
+    grid-column: span 2;
+  }
+}
+
+@media (max-width: 520px) {
+  .examinator-metrics-row,
+  .examinator-config-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .examinator-field-wide {
+    grid-column: span 1;
+  }
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1024px) {
   .kpi-grid {

@@ -20,9 +20,15 @@ const (
 
 var (
 	procPostMessageW        = user32.NewProc("PostMessageW")
+	procLockWorkStation     = user32.NewProc("LockWorkStation")
 	procTerminateProcess    = kernel32.NewProc("TerminateProcess")
 	procWaitForSingleObject = kernel32.NewProc("WaitForSingleObject")
 )
+
+// enforceLockWorkStation locks the Windows interactive session.
+func enforceLockWorkStation() {
+	procLockWorkStation.Call()
+}
 
 // enforceCloseForegroundApp double-checks that the current foreground window belongs to
 // expectedProcName (and is not a protected system process or self), posts WM_CLOSE,

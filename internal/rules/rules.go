@@ -81,8 +81,10 @@ func defaultRulesConfig() model.RulesConfig {
 				Builtin:    true,
 			},
 		},
-		AppLimits: []model.AppLimitRule{},
-		UpdatedAt: time.Now().UTC(),
+		AppLimits:             []model.AppLimitRule{},
+		Examinator:            defaultExaminatorConfig(),
+		ExaminatorState:       defaultExaminatorDayState(time.Now().Format("2006-01-02")),
+		UpdatedAt:             time.Now().UTC(),
 	}
 }
 
@@ -129,6 +131,8 @@ func normalizeRulesConfig(cfg *model.RulesConfig) {
 	if cfg.AppLimits == nil {
 		cfg.AppLimits = []model.AppLimitRule{}
 	}
+	normalizeExaminatorConfig(&cfg.Examinator)
+	normalizeExaminatorDayState(&cfg.ExaminatorState)
 
 	// Ensure built-in rules always exist and stay properly marked.
 	existingByID := make(map[string]model.URLRule, len(cfg.URLRules))
@@ -358,6 +362,8 @@ func (m *Manager) BuildResponse(usedSecondsByApp map[string]int, now time.Time) 
 		limits = append(limits, computeAppLimitStatus(rule, usedSec, today))
 	}
 
+	exStatus := m.buildExaminatorStatusLocked(usedSecondsByApp, now)
+
 	return model.RulesResponse{
 		EnforcementEnabled:    m.cfg.EnforcementEnabled,
 		WebsiteMode:           m.cfg.WebsiteMode,
@@ -368,6 +374,7 @@ func (m *Manager) BuildResponse(usedSecondsByApp map[string]int, now time.Time) 
 		AISListExemptChannels: exemptChannels,
 		URLRules:              urlRules,
 		AppLimits:             limits,
+		Examinator:            exStatus,
 		UpdatedAt:             m.cfg.UpdatedAt,
 	}
 }

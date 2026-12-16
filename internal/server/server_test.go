@@ -588,7 +588,7 @@ func TestRulesAndSettingsEndpoints(t *testing.T) {
 		switch r.URL.Path {
 		case "/manifest.json":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"version": "1.2.0",
+				"version": "9.9.0",
 				"url":     mockURL + "/ScreenTimePortal.exe",
 				"sha256":  shaHex,
 				"notes":   "New release",
@@ -623,7 +623,7 @@ func TestRulesAndSettingsEndpoints(t *testing.T) {
 	}
 	var setResp model.SettingsResponse
 	_ = json.Unmarshal(rr.Body.Bytes(), &setResp)
-	if !setResp.UpdateState.UpdateAvailable || setResp.UpdateState.LatestVersion != "1.2.0" {
+	if !setResp.UpdateState.UpdateAvailable || setResp.UpdateState.LatestVersion != "9.9.0" {
 		t.Fatalf("unexpected update check response: %+v", setResp.UpdateState)
 	}
 
@@ -745,5 +745,92 @@ func TestAISListEndpointsAndExemptions(t *testing.T) {
 	_ = json.Unmarshal(rr.Body.Bytes(), &rulesResp)
 	if !rulesResp.BlockYouTubeAISlop || len(rulesResp.AISListExemptChannels) != 1 || rulesResp.AISListExemptChannels[0] != "@raywilliamjohnson" {
 		t.Fatalf("unexpected rules response after exempt: %+v", rulesResp)
+	}
+}
+
+func TestExaminatorEndpoints(t *testing.T) {
+	srv, _, _ := newTestEnv(t, false, "1234", false)
+
+	// 1. Loopback GET /api/examinator works without PIN; remote requires PIN.
+	rr := doReq(srv, http.MethodGet, "/api/examinator", "127.0.0.1:50000", "")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("loopback GET /api/examinator = %d: %s", rr.Code, rr.Body.String())
+	}
+	rrRemote := doReq(srv, http.MethodGet, "/api/examinator", "100.88.14.22:5000", "")
+	if rrRemote.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on remote GET /api/examinator without PIN, got %d", rrRemote.Code)
+	}
+
+	// 2. CORS preflight on /api/examinator/ping from localhost web app
+	preReq := httptest.NewRequest(http.MethodOptions, "/api/examinator/ping", nil)
+	preReq.RemoteAddr = "127.0.0.1:50001"
+	preReq.Header.Set("Origin", "http://localhost:3000")
+	preRR := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(preRR, preReq)
+	if preRR.Code != http.StatusNoContent || preRR.Header().Get("Access-Control-Allow-Origin") != "http://localhost:3000" {
+		t.Fatalf("unexpected preflight response: code=%d allow-origin=%q", preRR.Code, preRR.Header().Get("Access-Control-Allow-Origin"))
+	}
+
+	// 3. Loopback POST /api/examinator/ping works without PIN when no webhook secret is set
+	rrPing := doReq(srv, http.MethodPost, "/api/examinator/ping", "127.0.0.1:50002", `{"event":"quiz_completed","questions_correct":3,"total_questions":5,"session_id":"quiz-1","enable":true}`)
+	if rrPing.Code != http.StatusOK {
+		t.Fatalf("POST /api/examinator/ping = %d: %s", rrPing.Code, rrPing.Body.String())
+	}
+	var pingResp model.ExaminatorPingResponse
+	if err := json.Unmarshal(rrPing.Body.Bytes(), &pingResp); err != nil {
+		t.Fatalf("decode ping response: %v", err)
+	}
+	if !pingResp.OK || pingResp.QuestionsAdded != 3 || pingResp.MinutesAdded != 180 || !pingResp.Examinator.Enabled {
+		t.Fatalf("unexpected ping response: %+v", pingResp)
+	}
+
+	// 4. Duplicate session_id returns duplicate=true without adding more time
+	rrDup := doReq(srv, http.MethodPost, "/api/examinator/ping", "127.0.0.1:50002", `{"questions_correct":3,"session_id":"quiz-1"}`)
+	if rrDup.Code != http.StatusOK {
+		t.Fatalf("dup ping = %d", rrDup.Code)
+	}
+	var dupResp model.ExaminatorPingResponse
+	_ = json.Unmarshal(rrDup.Body.Bytes(), &dupResp)
+	if !dupResp.Duplicate || dupResp.Examinator.EarnedMinutes != 180 {
+		t.Fatalf("expected duplicate=true and 180m unchanged, got %+v", dupResp)
+	}
+
+	// 5. Configure webhook secret via PIN-protected POST /api/rules/examinator
+	rrUnauth := doReq(srv, http.MethodPost, "/api/rules/examinator", "100.88.14.22:5000", `{"action":"configure","webhook_secret":"my-secret"}`)
+	if rrUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on POST /api/rules/examinator without PIN, got %d", rrUnauth.Code)
+	}
+	loginRR := doReq(srv, http.MethodPost, "/api/auth/login", "100.88.14.22:5000", `{"pin":"1234"}`)
+	cookies := loginRR.Result().Cookies()
+
+	rrCfg := doReq(srv, http.MethodPost, "/api/rules/examinator", "100.88.14.22:5000", `{"action":"configure","webhook_secret":"my-secret"}`, cookies...)
+	if rrCfg.Code != http.StatusOK {
+		t.Fatalf("configure secret = %d: %s", rrCfg.Code, rrCfg.Body.String())
+	}
+	var rulesResp model.RulesResponse
+	_ = json.Unmarshal(rrCfg.Body.Bytes(), &rulesResp)
+	if !rulesResp.Examinator.HasWebhookSecret {
+		t.Fatalf("expected has_webhook_secret=true")
+	}
+
+	// 6. Webhook secret enforced on /api/examinator/ping (even from Tailscale without PIN!)
+	rrBadSecret := doReq(srv, http.MethodPost, "/api/examinator/ping", "100.88.14.22:5000", `{"questions_correct":1,"session_id":"quiz-2"}`)
+	if rrBadSecret.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without webhook secret, got %d", rrBadSecret.Code)
+	}
+
+	secReq := httptest.NewRequest(http.MethodPost, "/api/examinator/ping", strings.NewReader(`{"questions_correct":2,"session_id":"quiz-2"}`))
+	secReq.RemoteAddr = "100.88.14.22:5000"
+	secReq.Header.Set("Content-Type", "application/json")
+	secReq.Header.Set("X-Examinator-Secret", "my-secret")
+	secRR := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(secRR, secReq)
+	if secRR.Code != http.StatusOK {
+		t.Fatalf("expected 200 with valid X-Examinator-Secret, got %d: %s", secRR.Code, secRR.Body.String())
+	}
+	var ping2 model.ExaminatorPingResponse
+	_ = json.Unmarshal(secRR.Body.Bytes(), &ping2)
+	if ping2.Examinator.QuestionsEarned != 5 || ping2.Examinator.EarnedMinutes != 300 {
+		t.Fatalf("expected 5q / 300m total after second quiz, got %+v", ping2.Examinator)
 	}
 }

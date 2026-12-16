@@ -357,6 +357,41 @@ function evaluateUrlAgainstRules(rawUrl, rules) {
   const pathname = parsed.pathname || "/";
   const youtubeHomeAllowed = isYoutubeHomeAllowed(rules);
 
+  // 1b. Examinator Daily Allowance lock: block external browsing until questions are earned
+  // (while keeping Examinator's own URL accessible if configured).
+  if (rules.examinator && rules.examinator.locked === true) {
+    let examinatorHome = "";
+    let examinatorHost = "";
+    if (typeof rules.examinator.examinator_url === "string" && rules.examinator.examinator_url.trim()) {
+      try {
+        const exParsed = new URL(rules.examinator.examinator_url.trim());
+        if (exParsed.protocol === "http:" || exParsed.protocol === "https:") {
+          examinatorHome = exParsed.toString();
+          examinatorHost = normalizeDomain(exParsed.hostname);
+        }
+      } catch {
+        examinatorHome = "";
+      }
+    }
+    if (examinatorHost && domainMatches(domain, examinatorHost)) {
+      return allowResult(domain);
+    }
+    const qEarned = Number(rules.examinator.questions_earned) || 0;
+    const qMax = Number(rules.examinator.max_questions_per_day) || 5;
+    const earnedMin = Number(rules.examinator.earned_minutes) || 0;
+    return {
+      blocked: true,
+      domain,
+      reason:
+        earnedMin === 0
+          ? `Complete Examinator (${qEarned}/${qMax} questions) to unlock screen time for today.`
+          : `Today's earned screen time from Examinator (${qEarned}/${qMax} questions) has run out.`,
+      rule: "Examinator Allowance",
+      ruleId: "examinator-lock",
+      home: examinatorHome
+    };
+  }
+
   // 2. Check block_youtube_shorts & blocked url_rules FIRST (even if youtube.com is allowed).
   if (rules.block_youtube_shorts === true && domainMatches(domain, "youtube.com") && pathMatchesPrefix(pathname, "/shorts")) {
     return {
@@ -456,7 +491,16 @@ function rulesSignature(rules) {
     block_youtube_aislop: Boolean(rules.block_youtube_aislop),
     aislist_exempt_channels: Array.isArray(rules.aislist_exempt_channels) ? rules.aislist_exempt_channels : [],
     aislist_version: rules.aislist_status ? String(rules.aislist_status.version || "") : "",
-    url_rules: Array.isArray(rules.url_rules) ? rules.url_rules : []
+    url_rules: Array.isArray(rules.url_rules) ? rules.url_rules : [],
+    examinator: rules.examinator
+      ? {
+          enabled: Boolean(rules.examinator.enabled),
+          locked: Boolean(rules.examinator.locked),
+          examinator_url: String(rules.examinator.examinator_url || ""),
+          questions_earned: Number(rules.examinator.questions_earned) || 0,
+          earned_minutes: Number(rules.examinator.earned_minutes) || 0
+        }
+      : null
   });
 }
 

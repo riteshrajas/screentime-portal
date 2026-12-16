@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const Version = "1.1.1"
+const Version = "1.2.0"
 
 // HealthResponse is returned by GET /api/health.
 type HealthResponse struct {
@@ -294,16 +294,18 @@ type AiSListPayload struct {
 
 // RulesConfig is persisted to rules.json.
 type RulesConfig struct {
-	EnforcementEnabled    bool           `json:"enforcement_enabled"`
-	WebsiteMode           string         `json:"website_mode"`
-	BlockedDomains        []string       `json:"blocked_domains"`
-	AllowedDomains        []string       `json:"allowed_domains"`
-	BlockYouTubeShorts    bool           `json:"block_youtube_shorts"`
-	BlockYouTubeAISlop    bool           `json:"block_youtube_aislop"`
-	AISListExemptChannels []string       `json:"aislist_exempt_channels"`
-	URLRules              []URLRule      `json:"url_rules"`
-	AppLimits             []AppLimitRule `json:"app_limits"`
-	UpdatedAt             time.Time      `json:"updated_at"`
+	EnforcementEnabled    bool                `json:"enforcement_enabled"`
+	WebsiteMode           string              `json:"website_mode"`
+	BlockedDomains        []string            `json:"blocked_domains"`
+	AllowedDomains        []string            `json:"allowed_domains"`
+	BlockYouTubeShorts    bool                `json:"block_youtube_shorts"`
+	BlockYouTubeAISlop    bool                `json:"block_youtube_aislop"`
+	AISListExemptChannels []string            `json:"aislist_exempt_channels"`
+	URLRules              []URLRule           `json:"url_rules"`
+	AppLimits             []AppLimitRule      `json:"app_limits"`
+	Examinator            ExaminatorConfig    `json:"examinator"`
+	ExaminatorState       ExaminatorDayState  `json:"examinator_state"`
+	UpdatedAt             time.Time           `json:"updated_at"`
 }
 
 // RulesResponse is returned by GET /api/rules and POST /api/rules*.
@@ -318,7 +320,120 @@ type RulesResponse struct {
 	AiSListStatus         *AiSListStatus   `json:"aislist_status,omitempty"`
 	URLRules              []URLRule        `json:"url_rules"`
 	AppLimits             []AppLimitStatus `json:"app_limits"`
+	Examinator            ExaminatorStatus `json:"examinator"`
 	UpdatedAt             time.Time        `json:"updated_at"`
+}
+
+// ExaminatorConfig configures the daily Examinator quiz-to-screen-time allowance rule.
+type ExaminatorConfig struct {
+	Enabled                 bool     `json:"enabled"`
+	MaxQuestionsPerDay      int      `json:"max_questions_per_day"`
+	MinutesPerQuestion      int      `json:"minutes_per_question"`
+	MaxDailyMinutes         int      `json:"max_daily_minutes"`
+	LockAction              string   `json:"lock_action"`
+	ExaminatorURL           string   `json:"examinator_url,omitempty"`
+	ExemptApps              []string `json:"exempt_apps"`
+	ReminderIntervalMinutes int      `json:"reminder_interval_minutes"`
+	WebhookSecret           string   `json:"webhook_secret,omitempty"`
+}
+
+// ExaminatorPingRecord stores one incoming Examinator submission or manual grant for today.
+type ExaminatorPingRecord struct {
+	At             time.Time `json:"at"`
+	Event          string    `json:"event"`
+	QuestionsAdded int       `json:"questions_added"`
+	MinutesAdded   int       `json:"minutes_added"`
+	QuestionsTotal int       `json:"questions_total"`
+	EarnedMinutes  int       `json:"earned_minutes"`
+	SessionID      string    `json:"session_id,omitempty"`
+	Message        string    `json:"message,omitempty"`
+}
+
+// ExaminatorDayState persists today's earned allowance and idempotency history.
+type ExaminatorDayState struct {
+	Date              string                 `json:"date"`
+	QuestionsEarned   int                    `json:"questions_earned"`
+	EarnedMinutes     int                    `json:"earned_minutes"`
+	BonusMinutes      int                    `json:"bonus_minutes,omitempty"`
+	UnlockedToday     bool                   `json:"unlocked_today,omitempty"`
+	LastPingAt        time.Time              `json:"last_ping_at,omitempty"`
+	LastEvent         string                 `json:"last_event,omitempty"`
+	LastMessage       string                 `json:"last_message,omitempty"`
+	ProcessedSessions []string               `json:"processed_sessions,omitempty"`
+	PingHistory       []ExaminatorPingRecord `json:"ping_history,omitempty"`
+}
+
+// ExaminatorStatus is the live runtime view returned by GET /api/examinator and /api/rules.
+type ExaminatorStatus struct {
+	Enabled                 bool                   `json:"enabled"`
+	EnforcementActive       bool                   `json:"enforcement_active"`
+	Locked                  bool                   `json:"locked"`
+	Date                    string                 `json:"date"`
+	QuestionsEarned         int                    `json:"questions_earned"`
+	MaxQuestionsPerDay      int                    `json:"max_questions_per_day"`
+	MinutesPerQuestion      int                    `json:"minutes_per_question"`
+	MaxDailyMinutes         int                    `json:"max_daily_minutes"`
+	EarnedMinutes           int                    `json:"earned_minutes"`
+	BonusMinutes            int                    `json:"bonus_minutes"`
+	EffectiveLimitMinutes   int                    `json:"effective_limit_minutes"`
+	UsedSeconds             int                    `json:"used_seconds"`
+	UsedMinutes             float64                `json:"used_minutes"`
+	RemainingSeconds        int                    `json:"remaining_seconds"`
+	UnlockedToday           bool                   `json:"unlocked_today"`
+	LockAction              string                 `json:"lock_action"`
+	ExaminatorURL           string                 `json:"examinator_url"`
+	ExemptApps              []string               `json:"exempt_apps"`
+	ReminderIntervalMinutes int                    `json:"reminder_interval_minutes"`
+	HasWebhookSecret        bool                   `json:"has_webhook_secret"`
+	LastPingAt              time.Time              `json:"last_ping_at,omitempty"`
+	LastEvent               string                 `json:"last_event,omitempty"`
+	LastMessage             string                 `json:"last_message,omitempty"`
+	PingHistory             []ExaminatorPingRecord `json:"ping_history"`
+	UpdatedAt               time.Time              `json:"updated_at"`
+}
+
+// ExaminatorPingRequest is received by POST /api/examinator/ping.
+type ExaminatorPingRequest struct {
+	Event            string   `json:"event"`
+	QuestionsCorrect *int     `json:"questions_correct,omitempty"`
+	Correct          *int     `json:"correct,omitempty"`
+	Score            *int     `json:"score,omitempty"`
+	TotalQuestions   int      `json:"total_questions,omitempty"`
+	MinutesEarned    *int     `json:"minutes_earned,omitempty"`
+	HoursEarned      *float64 `json:"hours_earned,omitempty"`
+	Mode             string   `json:"mode,omitempty"`
+	SessionID        string   `json:"session_id,omitempty"`
+	Message          string   `json:"message,omitempty"`
+	Enable           *bool    `json:"enable,omitempty"`
+	Secret           string   `json:"secret,omitempty"`
+}
+
+// ExaminatorPingResponse is returned by POST /api/examinator/ping.
+type ExaminatorPingResponse struct {
+	OK             bool             `json:"ok"`
+	Duplicate      bool             `json:"duplicate,omitempty"`
+	QuestionsAdded int              `json:"questions_added"`
+	MinutesAdded   int              `json:"minutes_added"`
+	Message        string           `json:"message"`
+	Examinator     ExaminatorStatus `json:"examinator"`
+}
+
+// ExaminatorActionRequest is received by POST /api/rules/examinator.
+type ExaminatorActionRequest struct {
+	Action                  string    `json:"action"`
+	Enabled                 *bool     `json:"enabled,omitempty"`
+	MaxQuestionsPerDay      *int      `json:"max_questions_per_day,omitempty"`
+	MinutesPerQuestion      *int      `json:"minutes_per_question,omitempty"`
+	MaxDailyMinutes         *int      `json:"max_daily_minutes,omitempty"`
+	LockAction              *string   `json:"lock_action,omitempty"`
+	ExaminatorURL           *string   `json:"examinator_url,omitempty"`
+	ExemptApps              *[]string `json:"exempt_apps,omitempty"`
+	ReminderIntervalMinutes *int      `json:"reminder_interval_minutes,omitempty"`
+	WebhookSecret           *string   `json:"webhook_secret,omitempty"`
+	ClearWebhookSecret      bool      `json:"clear_webhook_secret,omitempty"`
+	Questions               *int      `json:"questions,omitempty"`
+	BonusMinutes            *int      `json:"bonus_minutes,omitempty"`
+	Message                 string    `json:"message,omitempty"`
 }
 
 // UpdateRulesRequest is received by POST /api/rules.

@@ -11,6 +11,7 @@ const shortsStatusEl = document.getElementById("shorts-status");
 const aislopStatusEl = document.getElementById("aislop-status");
 const websiteRulesSummaryEl = document.getElementById("website-rules-summary");
 const appLimitsSummaryEl = document.getElementById("app-limits-summary");
+const examinatorSummaryEl = document.getElementById("examinator-summary");
 const statusNoteEl = document.getElementById("status-note");
 const openPortalBtn = document.getElementById("open-portal-btn");
 const refreshBtn = document.getElementById("refresh-btn");
@@ -104,6 +105,10 @@ function renderRestrictionsSummary(rules) {
     }
     websiteRulesSummaryEl.textContent = "--";
     appLimitsSummaryEl.textContent = "--";
+    if (examinatorSummaryEl) {
+      examinatorSummaryEl.className = "pill pill-neutral";
+      examinatorSummaryEl.textContent = "Unavailable";
+    }
     return;
   }
 
@@ -159,6 +164,24 @@ function renderRestrictionsSummary(rules) {
     appLimitsSummaryEl.textContent = `${enabledLimits.length} active (${exceededCount} reached)`;
   } else {
     appLimitsSummaryEl.textContent = `${enabledLimits.length} enforced`;
+  }
+
+  if (examinatorSummaryEl) {
+    const ex = rules.examinator;
+    if (!ex || !ex.enabled) {
+      examinatorSummaryEl.className = "pill pill-neutral";
+      examinatorSummaryEl.textContent = "Off";
+    } else if (ex.unlocked_today) {
+      examinatorSummaryEl.className = "pill pill-allowed";
+      examinatorSummaryEl.textContent = "Unlocked Today";
+    } else if (ex.locked) {
+      examinatorSummaryEl.className = "pill pill-restricted";
+      examinatorSummaryEl.textContent = `Locked (${ex.questions_earned || 0}/${ex.max_questions_per_day || 5})`;
+    } else {
+      const remMins = Math.max(0, Math.ceil((Number(ex.remaining_seconds) || 0) / 60));
+      examinatorSummaryEl.className = "pill pill-allowed";
+      examinatorSummaryEl.textContent = `${remMins}m left (${ex.questions_earned || 0}/${ex.max_questions_per_day || 5})`;
+    }
   }
 }
 

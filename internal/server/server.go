@@ -120,6 +120,9 @@ func (s *Server) buildHandler() http.Handler {
 	mux.HandleFunc("/api/rules/app-limit", s.requirePIN(s.handleRuleAppLimit))
 	mux.HandleFunc("/api/rules/website", s.requirePIN(s.handleRuleWebsite))
 	mux.HandleFunc("/api/rules/url-rule", s.requirePIN(s.handleRuleURLRule))
+	mux.HandleFunc("/api/rules/examinator", s.requirePIN(s.handleRuleExaminator))
+	mux.HandleFunc("/api/examinator", s.handleExaminatorStatus)
+	mux.HandleFunc("/api/examinator/ping", s.handleExaminatorPing)
 	mux.HandleFunc("/api/aislist", s.handleAISList)
 	mux.HandleFunc("/api/aislist/refresh", s.requirePIN(s.handleAISListRefresh))
 	mux.HandleFunc("/api/aislist/exempt", s.requirePIN(s.handleAISListExempt))
@@ -491,6 +494,133 @@ func (s *Server) handleRuleURLRule(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.buildRulesResponse(now))
 }
 
+func (s *Server) handleRuleExaminator(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, model.ErrorResponse{Error: "Method not allowed"})
+		return
+	}
+	if s.rules == nil {
+		writeJSON(w, http.StatusInternalServerError, model.ErrorResponse{Error: "Rules manager unavailable"})
+		return
+	}
+	var req model.ExaminatorActionRequest
+	dec := json.NewDecoder(io.LimitReader(r.Body, 32*1024))
+	if err := dec.Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, model.ErrorResponse{Error: "Invalid JSON payload"})
+		return
+	}
+	now := time.Now()
+	if err := s.rules.ApplyExaminatorAction(req, now); err != nil {
+		writeJSON(w, http.StatusBadRequest, model.ErrorResponse{Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.buildRulesResponse(now))
+}
+
+func (s *Server) handleExaminatorStatus(w http.ResponseWriter, r *http.Request) {
+	isLoopback := network.IsLoopbackRemoteAddr(r.RemoteAddr)
+	if isLoopback {
+		origin := r.Header.Get("Origin")
+		if isAllowedHeartbeatOrigin(origin) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Add("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Examinator-Secret, Authorization")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, model.ErrorResponse{Error: "Method not allowed"})
+		return
+	}
+	if !isLoopback && s.cfg.PIN != "" && !s.isAuthenticated(r) {
+		writeJSON(w, http.StatusUnauthorized, model.ErrorResponse{
+			Error:       "PIN required",
+			PinRequired: true,
+		})
+		return
+	}
+	if s.rules == nil {
+		writeJSON(w, http.StatusInternalServerError, model.ErrorResponse{Error: "Rules manager unavailable"})
+		return
+	}
+	now := time.Now()
+	writeJSON(w, http.StatusOK, s.rules.BuildExaminatorStatus(s.todayUsedSecondsMap(now), now))
+}
+
+func (s *Server) handleExaminatorPing(w http.ResponseWriter, r *http.Request) {
+	isLoopback := network.IsLoopbackRemoteAddr(r.RemoteAddr)
+	if isLoopback {
+		origin := r.Header.Get("Origin")
+		if isAllowedHeartbeatOrigin(origin) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Add("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Examinator-Secret, Authorization")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, model.ErrorResponse{Error: "Method not allowed"})
+		return
+	}
+	if s.rules == nil {
+		writeJSON(w, http.StatusInternalServerError, model.ErrorResponse{Error: "Rules manager unavailable"})
+		return
+	}
+
+	var req model.ExaminatorPingRequest
+	dec := json.NewDecoder(io.LimitReader(r.Body, 32*1024))
+	if err := dec.Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, model.ErrorResponse{Error: "Invalid JSON payload"})
+		return
+	}
+
+	providedSecret := extractExaminatorSecret(r, req.Secret)
+	if s.rules.HasExaminatorWebhookSecret() {
+		if !s.rules.VerifyExaminatorSecret(providedSecret) {
+			writeJSON(w, http.StatusUnauthorized, model.ErrorResponse{
+				Error: "Invalid or missing Examinator webhook secret",
+			})
+			return
+		}
+	} else if !isLoopback && s.cfg.PIN != "" && !s.isAuthenticated(r) {
+		writeJSON(w, http.StatusUnauthorized, model.ErrorResponse{
+			Error:       "PIN required",
+			PinRequired: true,
+		})
+		return
+	}
+
+	now := time.Now()
+	resp, err := s.rules.ApplyExaminatorPing(req, s.todayUsedSecondsMap(now), now)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, model.ErrorResponse{Error: err.Error()})
+		return
+	}
+	if s.tracker != nil {
+		s.tracker.NotifyExaminatorPing(resp)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func extractExaminatorSecret(r *http.Request, bodySecret string) string {
+	if h := strings.TrimSpace(r.Header.Get("X-Examinator-Secret")); h != "" {
+		return h
+	}
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
+		return strings.TrimSpace(auth[7:])
+	}
+	return strings.TrimSpace(bodySecret)
+}
+
 func (s *Server) handleAISList(w http.ResponseWriter, r *http.Request) {
 	isLoopback := network.IsLoopbackRemoteAddr(r.RemoteAddr)
 	if isLoopback {
@@ -572,6 +702,17 @@ func (s *Server) handleAISListExempt(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.buildRulesResponse(now))
 }
 
+func (s *Server) todayUsedSecondsMap(now time.Time) map[string]int {
+	usedMap := make(map[string]int)
+	if s.store != nil {
+		sum := s.store.BuildSummary(now.Format("2006-01-02"), false)
+		for _, a := range sum.Apps {
+			usedMap[a.Name] = a.Seconds
+		}
+	}
+	return usedMap
+}
+
 func (s *Server) buildRulesResponse(now time.Time) model.RulesResponse {
 	if s.rules == nil {
 		resp := model.RulesResponse{
@@ -590,13 +731,7 @@ func (s *Server) buildRulesResponse(now time.Time) model.RulesResponse {
 		}
 		return resp
 	}
-	usedMap := make(map[string]int)
-	if s.store != nil {
-		sum := s.store.BuildSummary(now.Format("2006-01-02"), false)
-		for _, a := range sum.Apps {
-			usedMap[a.Name] = a.Seconds
-		}
-	}
+	usedMap := s.todayUsedSecondsMap(now)
 	resp := s.rules.BuildResponse(usedMap, now)
 	if s.aislist != nil {
 		st := s.aislist.Status(resp.BlockYouTubeAISlop)

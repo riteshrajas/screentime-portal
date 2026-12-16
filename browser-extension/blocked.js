@@ -34,6 +34,8 @@ function initBlockedNotice() {
     headingEl.textContent = "YouTube Shorts is restricted";
   } else if (rule.toLowerCase().includes("reels")) {
     headingEl.textContent = "Instagram Reels is restricted";
+  } else if (rule.toLowerCase().includes("examinator")) {
+    headingEl.textContent = "Screen time is locked";
   } else if (domain) {
     headingEl.textContent = `${domain} is restricted`;
   } else {
@@ -61,6 +63,9 @@ function initBlockedNotice() {
       homeBtn.hidden = false;
     } else if (isInstagramHome) {
       homeBtn.textContent = "Back to Instagram";
+      homeBtn.hidden = false;
+    } else if (rule.toLowerCase().includes("examinator")) {
+      homeBtn.textContent = "Open Examinator";
       homeBtn.hidden = false;
     }
 

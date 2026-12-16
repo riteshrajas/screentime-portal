@@ -210,6 +210,116 @@
         </article>
       </section>
 
+      <!-- Examinator Daily Allowance Card -->
+      <section class="card panel-card examinator-card" id="examinator-card" aria-label="Examinator daily screen time allowance">
+        <div class="panel-header panel-header-wrap">
+          <div>
+            <div class="examinator-title-row">
+              <h2 class="panel-title">Examinator Daily Allowance</h2>
+              <span id="examinator-state-pill" class="status-pill is-muted">Paused</span>
+            </div>
+            <p class="panel-subtitle" id="examinator-subtitle">Earn daily screen time by passing Examinator questions (up to 5 hrs/day)</p>
+          </div>
+          <label class="switch-inline" for="toggle-examinator-enabled">
+            <span class="switch-label-text">Enforce Examinator</span>
+            <span class="switch-control">
+              <input type="checkbox" id="toggle-examinator-enabled" class="switch-input" role="switch">
+              <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+            </span>
+          </label>
+        </div>
+
+        <div class="examinator-summary-box">
+          <div class="examinator-metrics-row">
+            <div class="examinator-metric">
+              <span class="settings-meta-label">Questions Passed</span>
+              <span id="examinator-questions-text" class="examinator-metric-val">0 / 5</span>
+            </div>
+            <div class="examinator-metric">
+              <span class="settings-meta-label">Earned Today</span>
+              <span id="examinator-earned-text" class="examinator-metric-val">0m</span>
+            </div>
+            <div class="examinator-metric">
+              <span class="settings-meta-label">Used Today</span>
+              <span id="examinator-used-text" class="examinator-metric-val">0m</span>
+            </div>
+            <div class="examinator-metric">
+              <span class="settings-meta-label">Remaining</span>
+              <span id="examinator-remaining-text" class="examinator-metric-val">0m</span>
+            </div>
+          </div>
+
+          <div class="progress-track">
+            <div id="examinator-progress-fill" class="progress-fill limit-progress-fill is-muted" style="width: 0%"></div>
+          </div>
+
+          <div class="examinator-actions-bar">
+            <div class="examinator-quick-btns">
+              <button id="btn-examinator-add-q" class="btn-chip-action" type="button">+1 Question</button>
+              <button id="btn-examinator-bonus-30" class="btn-chip-action" type="button">+30m Bonus</button>
+              <button id="btn-examinator-unlock" class="btn-chip-action" type="button">Unlock Today</button>
+              <button id="btn-examinator-reset" class="btn-chip-danger" type="button">Reset Today</button>
+            </div>
+            <span id="examinator-last-ping" class="examinator-last-ping">No Examinator ping yet today</span>
+          </div>
+        </div>
+
+        <form id="examinator-config-form" class="examinator-config-form" novalidate>
+          <div class="examinator-config-grid">
+            <div class="examinator-field">
+              <label class="field-label" for="input-examinator-max-q">Max Questions / Day</label>
+              <input id="input-examinator-max-q" class="text-input input-number" type="number" min="1" max="100" value="5">
+            </div>
+            <div class="examinator-field">
+              <label class="field-label" for="input-examinator-mins-per-q">Min / Question</label>
+              <input id="input-examinator-mins-per-q" class="text-input input-number" type="number" min="1" max="1440" value="60">
+            </div>
+            <div class="examinator-field">
+              <label class="field-label" for="input-examinator-max-mins">Max Daily Min</label>
+              <input id="input-examinator-max-mins" class="text-input input-number" type="number" min="1" max="1440" value="300">
+            </div>
+            <div class="examinator-field">
+              <label class="field-label" for="input-examinator-reminder">Reminder (min)</label>
+              <input id="input-examinator-reminder" class="text-input input-number" type="number" min="0" max="240" value="30">
+            </div>
+            <div class="examinator-field">
+              <label class="field-label" for="select-examinator-lock-action">When Locked</label>
+              <select id="select-examinator-lock-action" class="text-input">
+                <option value="close_apps">Close non-exempt apps</option>
+                <option value="lock_screen">Lock Windows screen</option>
+              </select>
+            </div>
+            <div class="examinator-field examinator-field-wide">
+              <label class="field-label" for="input-examinator-url">Examinator URL (optional, kept accessible when locked)</label>
+              <input id="input-examinator-url" class="text-input text-input-mono" type="url" placeholder="http://localhost:3000" autocomplete="off">
+            </div>
+            <div class="examinator-field examinator-field-wide">
+              <label class="field-label" for="input-examinator-exempt">Exempt Apps (comma-separated, never closed or counted)</label>
+              <input id="input-examinator-exempt" class="text-input" type="text" placeholder="Examinator, ScreenTime Portal" autocomplete="off">
+            </div>
+            <div class="examinator-field">
+              <label class="field-label" for="input-examinator-secret">Webhook Secret (optional)</label>
+              <input id="input-examinator-secret" class="text-input text-input-mono" type="password" placeholder="Leave blank to keep/unset" autocomplete="new-password">
+            </div>
+          </div>
+
+          <div class="examinator-form-footer">
+            <button id="btn-save-examinator" class="btn-primary btn-compact" type="submit">Save Examinator Rules</button>
+            <button id="btn-clear-examinator-secret" class="btn-subtle btn-xs" type="button" hidden>Clear Secret</button>
+          </div>
+          <p id="examinator-feedback" class="inline-feedback" role="status" hidden></p>
+        </form>
+
+        <div class="examinator-webhook-box">
+          <div class="examinator-webhook-head">
+            <span class="settings-meta-label">Incoming Webhook for Examinator</span>
+            <button id="btn-copy-examinator-endpoint" class="btn-copy btn-xs" type="button">Copy Endpoint</button>
+          </div>
+          <code id="examinator-endpoint-code" class="settings-path-code">POST http://127.0.0.1:8787/api/examinator/ping</code>
+          <pre class="examinator-payload-sample">{ "event": "quiz_completed", "questions_correct": 5, "total_questions": 5, "session_id": "daily-1" }</pre>
+        </div>
+      </section>
+
       <!-- Limits & Controls Section -->
       <section class="activity-grid controls-grid" aria-label="App limits and website controls">
         <!-- App Time Limits Card -->
@@ -476,7 +586,7 @@
             <p class="panel-subtitle">Installed version, folder location, and automatic release updates</p>
           </div>
           <div class="settings-meta-pills">
-            <span id="settings-version" class="device-badge">v1.1.1</span>
+            <span id="settings-version" class="device-badge">v1.2.0</span>
             <span id="update-status-badge" class="status-pill is-muted">Idle</span>
           </div>
         </div>
