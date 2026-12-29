@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const Version = "1.2.1"
+const Version = "1.2.2"
 
 // HealthResponse is returned by GET /api/health.
 type HealthResponse struct {
@@ -128,10 +128,11 @@ type SummaryResponse struct {
 
 // BrowserHeartbeatRequest is received by POST /api/browser-heartbeat.
 type BrowserHeartbeatRequest struct {
-	Domain  string `json:"domain"`
-	Title   string `json:"title"`
-	Browser string `json:"browser"`
-	Focused bool   `json:"focused"`
+	Domain           string `json:"domain"`
+	Title            string `json:"title"`
+	Browser          string `json:"browser"`
+	Focused          bool   `json:"focused"`
+	ExtensionVersion string `json:"extension_version,omitempty"`
 }
 
 // BrowserHeartbeatResponse is returned by POST /api/browser-heartbeat.
@@ -370,6 +371,7 @@ type ExaminatorDayState struct {
 	EarnedMinutes     int                    `json:"earned_minutes"`
 	BonusMinutes      int                    `json:"bonus_minutes,omitempty"`
 	UnlockedToday     bool                   `json:"unlocked_today,omitempty"`
+	TempUnlockUntil   time.Time              `json:"temp_unlock_until,omitempty"`
 	LastPingAt        time.Time              `json:"last_ping_at,omitempty"`
 	LastEvent         string                 `json:"last_event,omitempty"`
 	LastMessage       string                 `json:"last_message,omitempty"`
@@ -394,8 +396,10 @@ type ExaminatorStatus struct {
 	UsedSeconds             int                         `json:"used_seconds"`
 	UsedMinutes             float64                     `json:"used_minutes"`
 	RemainingSeconds        int                         `json:"remaining_seconds"`
-	UnlockedToday           bool                        `json:"unlocked_today"`
-	Tomorrow                ExaminatorFutureAllowance   `json:"tomorrow"`
+	UnlockedToday              bool                        `json:"unlocked_today"`
+	TempUnlockUntil            time.Time                   `json:"temp_unlock_until,omitempty"`
+	TempUnlockRemainingSeconds int                         `json:"temp_unlock_remaining_seconds,omitempty"`
+	Tomorrow                   ExaminatorFutureAllowance   `json:"tomorrow"`
 	Upcoming                []ExaminatorFutureAllowance `json:"upcoming,omitempty"`
 	LockAction              string                      `json:"lock_action"`
 	ExaminatorURL           string                 `json:"examinator_url"`
@@ -453,7 +457,23 @@ type ExaminatorActionRequest struct {
 	ClearWebhookSecret      bool      `json:"clear_webhook_secret,omitempty"`
 	Questions               *int      `json:"questions,omitempty"`
 	BonusMinutes            *int      `json:"bonus_minutes,omitempty"`
+	TempUnlockMinutes       *int      `json:"temp_unlock_minutes,omitempty"`
 	Message                 string    `json:"message,omitempty"`
+}
+
+// ExaminatorPinUnlockRequest is received by POST /api/examinator/pin-unlock.
+type ExaminatorPinUnlockRequest struct {
+	Pin     string `json:"pin"`
+	Minutes int    `json:"minutes,omitempty"`
+}
+
+// ExaminatorPinUnlockResponse is returned by POST /api/examinator/pin-unlock.
+type ExaminatorPinUnlockResponse struct {
+	OK              bool             `json:"ok"`
+	Minutes         int              `json:"minutes"`
+	TempUnlockUntil time.Time        `json:"temp_unlock_until"`
+	Message         string           `json:"message"`
+	Examinator      ExaminatorStatus `json:"examinator"`
 }
 
 // UpdateRulesRequest is received by POST /api/rules.

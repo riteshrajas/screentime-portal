@@ -123,6 +123,7 @@ func (s *Server) buildHandler() http.Handler {
 	mux.HandleFunc("/api/rules/examinator", s.requirePIN(s.handleRuleExaminator))
 	mux.HandleFunc("/api/examinator", s.handleExaminatorStatus)
 	mux.HandleFunc("/api/examinator/ping", s.handleExaminatorPing)
+	mux.HandleFunc("/api/examinator/pin-unlock", s.handleExaminatorPinUnlock)
 	mux.HandleFunc("/api/aislist", s.handleAISList)
 	mux.HandleFunc("/api/aislist/refresh", s.requirePIN(s.handleAISListRefresh))
 	mux.HandleFunc("/api/aislist/exempt", s.requirePIN(s.handleAISListExempt))
@@ -608,6 +609,76 @@ func (s *Server) handleExaminatorPing(w http.ResponseWriter, r *http.Request) {
 		s.tracker.NotifyExaminatorPing(resp)
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleExaminatorPinUnlock(w http.ResponseWriter, r *http.Request) {
+	isLoopback := network.IsLoopbackRemoteAddr(r.RemoteAddr)
+	if isLoopback {
+		origin := r.Header.Get("Origin")
+		if isAllowedHeartbeatOrigin(origin) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Add("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, model.ErrorResponse{Error: "Method not allowed"})
+		return
+	}
+	if s.rules == nil {
+		writeJSON(w, http.StatusInternalServerError, model.ErrorResponse{Error: "Rules manager unavailable"})
+		return
+	}
+	if s.cfg.PIN == "" {
+		writeJSON(w, http.StatusBadRequest, model.ErrorResponse{
+			Error: "Set a ScreenTime Portal PIN first before using PIN unlock",
+		})
+		return
+	}
+
+	var req model.ExaminatorPinUnlockRequest
+	dec := json.NewDecoder(io.LimitReader(r.Body, 4*1024))
+	if err := dec.Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, model.ErrorResponse{Error: "Invalid JSON payload"})
+		return
+	}
+
+	expectedHash := sha256.Sum256([]byte(s.cfg.PIN))
+	submittedHash := sha256.Sum256([]byte(req.Pin))
+	if subtle.ConstantTimeCompare(expectedHash[:], submittedHash[:]) != 1 {
+		writeJSON(w, http.StatusUnauthorized, model.ErrorResponse{Error: "Invalid PIN", PinRequired: true})
+		return
+	}
+
+	mins := req.Minutes
+	if mins <= 0 {
+		mins = 30
+	}
+	if mins > 180 {
+		mins = 180
+	}
+	now := time.Now()
+	if err := s.rules.ApplyExaminatorAction(model.ExaminatorActionRequest{
+		Action:            "unlock_temp",
+		TempUnlockMinutes: &mins,
+	}, now); err != nil {
+		writeJSON(w, http.StatusBadRequest, model.ErrorResponse{Error: err.Error()})
+		return
+	}
+
+	st := s.rules.BuildExaminatorStatus(s.todayUsedSecondsMap(now), now)
+	writeJSON(w, http.StatusOK, model.ExaminatorPinUnlockResponse{
+		OK:              true,
+		Minutes:         mins,
+		TempUnlockUntil: st.TempUnlockUntil,
+		Message:         fmt.Sprintf("Unlocked for %d minutes.", mins),
+		Examinator:      st,
+	})
 }
 
 func extractExaminatorSecret(r *http.Request, bodySecret string) string {

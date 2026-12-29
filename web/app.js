@@ -97,6 +97,7 @@
     btnExaminatorResetTomorrow: document.getElementById('btn-examinator-reset-tomorrow'),
     btnExaminatorAddQ: document.getElementById('btn-examinator-add-q'),
     btnExaminatorBonus30: document.getElementById('btn-examinator-bonus-30'),
+    btnExaminatorUnlock30: document.getElementById('btn-examinator-unlock-30'),
     btnExaminatorUnlock: document.getElementById('btn-examinator-unlock'),
     btnExaminatorReset: document.getElementById('btn-examinator-reset'),
     examinatorLastPing: document.getElementById('examinator-last-ping'),
@@ -1674,6 +1675,8 @@
     const ex = rules.examinator || {};
     const enabled = Boolean(ex.enabled);
     const unlocked = Boolean(ex.unlocked_today);
+    const tempRemSecs = Math.max(0, Number(ex.temp_unlock_remaining_seconds) || 0);
+    const tempUnlocked = tempRemSecs > 0;
     const locked = Boolean(ex.locked);
     const qEarned = Math.max(0, Number(ex.questions_earned) || 0);
     const qMax = Math.max(1, Number(ex.max_questions_per_day) || 5);
@@ -1695,6 +1698,10 @@
       els.examinatorStatePill.textContent = 'Unlocked Today';
       els.examinatorStatePill.className = 'status-pill is-online';
       els.examinatorSubtitle.textContent = 'Unlocked for today by parent override';
+    } else if (tempUnlocked) {
+      els.examinatorStatePill.textContent = 'PIN Unlock (' + formatDurationHM(tempRemSecs) + ')';
+      els.examinatorStatePill.className = 'status-pill is-online';
+      els.examinatorSubtitle.textContent = 'Temporary override active — re-locks in ' + formatDurationHM(tempRemSecs);
     } else if (locked) {
       els.examinatorStatePill.textContent = 'Locked';
       els.examinatorStatePill.className = 'status-pill is-error';
@@ -1712,7 +1719,11 @@
     els.examinatorQuestionsText.textContent = qEarned + ' / ' + qMax;
     els.examinatorEarnedText.textContent = formatDurationHM(effectiveMins * 60);
     els.examinatorUsedText.textContent = formatDurationHM(usedSecs);
-    els.examinatorRemainingText.textContent = unlocked ? 'Unlocked' : formatDurationHM(remSecs);
+    els.examinatorRemainingText.textContent = unlocked
+      ? 'Unlocked'
+      : tempUnlocked
+        ? formatDurationHM(tempRemSecs) + ' (PIN)'
+        : formatDurationHM(remSecs);
 
     let barPct = 0;
     let barClass = 'progress-fill limit-progress-fill is-muted';
@@ -2961,6 +2972,16 @@
           { action: 'grant', bonus_minutes: 30, message: 'Manual +30m bonus' },
           els.btnExaminatorBonus30,
           'Granted +30m bonus time.'
+        );
+      });
+    }
+
+    if (els.btnExaminatorUnlock30) {
+      els.btnExaminatorUnlock30.addEventListener('click', function () {
+        submitExaminatorAction(
+          { action: 'unlock_temp', temp_unlock_minutes: 30 },
+          els.btnExaminatorUnlock30,
+          'Unlocked all websites & apps for 30 minutes.'
         );
       });
     }

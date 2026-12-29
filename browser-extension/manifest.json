@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ScreenTime Portal Companion",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Reports active website hostnames to ScreenTime Portal and enforces website, allowlist/blocklist, and YouTube Shorts rules.",
   "permissions": [
     "tabs",

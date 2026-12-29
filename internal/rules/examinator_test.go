@@ -126,8 +126,34 @@ func TestExaminatorSecretAndActions(t *testing.T) {
 	if !mgr.IsExaminatorExempt("Google Chrome", "chrome.exe", "Examinator Quiz", "localhost", true, false) {
 		t.Fatalf("expected localhost ExaminatorURL browser tab to be exempt")
 	}
-	if !mgr.IsExaminatorExempt("Google Chrome", "chrome.exe", "YouTube", "youtube.com", true, true) {
-		t.Fatalf("expected browser with active extension to remain exempt from killing when ExaminatorURL is set")
+	if mgr.IsExaminatorExempt("Google Chrome", "chrome.exe", "YouTube", "youtube.com", true, true) {
+		t.Fatalf("expected non-Examinator domain (youtube.com) to NOT be exempt even when extension is active")
+	}
+	if mgr.IsExaminatorExempt("Comet", "comet.exe", "Chess.com", "chess.com", true, true) {
+		t.Fatalf("expected chess.com to NOT be exempt even when extension is active")
+	}
+	if !mgr.IsExaminatorExempt("Comet", "comet.exe", "New Tab", "", true, true) {
+		t.Fatalf("expected blank browser tab to stay exempt only when lock-capable extension is active")
+	}
+	if mgr.IsExaminatorExempt("Comet", "comet.exe", "New Tab", "", true, false) {
+		t.Fatalf("expected blank browser tab to NOT be exempt when lock-capable extension is inactive/outdated")
+	}
+
+	// 30-minute temporary PIN override unlocks immediately and re-locks after expiry
+	mins30 := 30
+	if err := mgr.ApplyExaminatorAction(model.ExaminatorActionRequest{
+		Action:            "unlock_temp",
+		TempUnlockMinutes: &mins30,
+	}, now); err != nil {
+		t.Fatalf("unlock_temp: %v", err)
+	}
+	stTemp := mgr.BuildExaminatorStatus(map[string]int{"Roblox": 500 * 60}, now.Add(5*time.Minute))
+	if stTemp.Locked || stTemp.TempUnlockRemainingSeconds != 25*60 {
+		t.Fatalf("expected temp unlocked with 25m remaining, got %+v", stTemp)
+	}
+	stExpired := mgr.BuildExaminatorStatus(map[string]int{"Roblox": 500 * 60}, now.Add(31*time.Minute))
+	if !stExpired.Locked || stExpired.TempUnlockRemainingSeconds != 0 {
+		t.Fatalf("expected re-locked after 30m override expiry, got %+v", stExpired)
 	}
 
 	// Grant +1 question and unlock_today

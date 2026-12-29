@@ -30,6 +30,15 @@
         </div>
       </div>
 
+      <div id="pin-unlock-box" class="pin-box" hidden>
+        <label class="pin-label" for="pin-input">Parent PIN · Unlock all websites for 30 minutes</label>
+        <form id="pin-unlock-form" class="pin-form">
+          <input id="pin-input" class="pin-input" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter PIN" required />
+          <button id="pin-submit-btn" class="btn btn-primary" type="submit">Unlock 30m</button>
+        </form>
+        <p id="pin-feedback" class="pin-feedback" role="status" aria-live="polite"></p>
+      </div>
+
       <div class="actions">
         <button id="home-btn" class="btn btn-primary" type="button" hidden>
           Back to YouTube

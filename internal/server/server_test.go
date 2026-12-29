@@ -447,8 +447,8 @@ func TestTrackerHeartbeatTTLFallbackAndStatusJSONKeys(t *testing.T) {
 		t.Fatalf("expected Google Chrome + poki.com within TTL, got (%q, %q)", stLive.CurrentApp, stLive.CurrentDomain)
 	}
 
-	tr.Step(base.Add(22 * time.Second))
-	stFallback := tr.Status(base.Add(22 * time.Second))
+	tr.Step(base.Add(50 * time.Second))
+	stFallback := tr.Status(base.Add(50 * time.Second))
 	if stFallback.CurrentDomain != "youtube.com" {
 		t.Fatalf("expected fallback to youtube.com after TTL expiry, got %q", stFallback.CurrentDomain)
 	}
@@ -457,9 +457,9 @@ func TestTrackerHeartbeatTTLFallbackAndStatusJSONKeys(t *testing.T) {
 		Domain:  "poki.com",
 		Browser: "chrome",
 		Focused: false,
-	}, base.Add(23*time.Second))
-	tr.Step(base.Add(23 * time.Second))
-	if got := tr.Status(base.Add(23 * time.Second)).CurrentDomain; got != "youtube.com" {
+	}, base.Add(51*time.Second))
+	tr.Step(base.Add(51 * time.Second))
+	if got := tr.Status(base.Add(51 * time.Second)).CurrentDomain; got != "youtube.com" {
 		t.Fatalf("expected unfocused heartbeat not to override title fallback, got %q", got)
 	}
 
@@ -859,5 +859,49 @@ func TestExaminatorEndpoints(t *testing.T) {
 	_ = json.Unmarshal(tomRR.Body.Bytes(), &tomResp)
 	if tomResp.TargetDate != tomorrow || tomResp.Examinator.Tomorrow.QuestionsEarned != 4 || tomResp.Examinator.Tomorrow.EarnedMinutes != 240 {
 		t.Fatalf("unexpected tomorrow ping response: %+v", tomResp)
+	}
+}
+
+func TestExaminatorPinUnlockEndpoint(t *testing.T) {
+	// Without a configured PIN, pin-unlock must fail closed (400).
+	srvNoPin, _, _ := newTestEnv(t, false, "", false)
+	rrNoPin := doReq(srvNoPin, http.MethodPost, "/api/examinator/pin-unlock", "127.0.0.1:5000", `{"pin":"1234","minutes":30}`)
+	if rrNoPin.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when no PIN configured, got %d: %s", rrNoPin.Code, rrNoPin.Body.String())
+	}
+
+	// With a configured PIN, wrong PIN -> 401, right PIN -> 200 and unlocks for 30 min.
+	srv, _, _ := newTestEnv(t, false, "4321", false)
+	enableTrue := true
+	if err := srv.rules.ApplyExaminatorAction(model.ExaminatorActionRequest{
+		Action:  "configure",
+		Enabled: &enableTrue,
+	}, time.Now()); err != nil {
+		t.Fatalf("enable examinator: %v", err)
+	}
+
+	rrBad := doReq(srv, http.MethodPost, "/api/examinator/pin-unlock", "127.0.0.1:5000", `{"pin":"0000","minutes":30}`)
+	if rrBad.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for wrong PIN, got %d: %s", rrBad.Code, rrBad.Body.String())
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/examinator/pin-unlock", strings.NewReader(`{"pin":"4321","minutes":30}`))
+	req.RemoteAddr = "127.0.0.1:5000"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "chrome-extension://abcdefghijklmnop")
+	rrOK := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rrOK, req)
+	if rrOK.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid PIN unlock, got %d: %s", rrOK.Code, rrOK.Body.String())
+	}
+	if rrOK.Header().Get("Access-Control-Allow-Origin") != "chrome-extension://abcdefghijklmnop" {
+		t.Fatalf("expected extension CORS header, got %q", rrOK.Header().Get("Access-Control-Allow-Origin"))
+	}
+	var resp model.ExaminatorPinUnlockResponse
+	if err := json.Unmarshal(rrOK.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !resp.OK || resp.Minutes != 30 || resp.Examinator.Locked || resp.Examinator.TempUnlockRemainingSeconds <= 0 {
+		t.Fatalf("unexpected pin-unlock response: %+v", resp)
 	}
 }

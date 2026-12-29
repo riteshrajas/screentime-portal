@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	heartbeatTTL             = 8 * time.Second
+	heartbeatTTL             = 35 * time.Second
 	extensionActiveTTL       = 45 * time.Second
 	wifiRefreshInterval      = 10 * time.Second
 	storeFlushInterval       = 10 * time.Second
@@ -111,6 +111,7 @@ type Tracker struct {
 	lastNetCheck       time.Time
 	tickCount          int
 	extensionLastAt    time.Time
+	extensionVersion   string
 	heartbeatDomain    string
 	heartbeatSiteName  string
 	heartbeatCategory  string
@@ -479,9 +480,10 @@ func (t *Tracker) enforceExaminatorIfNeeded(now time.Time, procName, appName, wi
 
 	t.mu.RLock()
 	extActive := !t.extensionLastAt.IsZero() && now.Sub(t.extensionLastAt) <= extensionActiveTTL
+	extCapable := extActive && isExtensionLockCapable(t.extensionVersion)
 	t.mu.RUnlock()
 
-	if isProtectedProcess(procName) || t.rules.IsExaminatorExempt(appName, procName, winTitle, domain, isBrowser, extActive) {
+	if isProtectedProcess(procName) || t.rules.IsExaminatorExempt(appName, procName, winTitle, domain, isBrowser, extCapable) {
 		return
 	}
 
@@ -592,6 +594,28 @@ func (t *Tracker) maybeNotifyExaminatorRemaining(now time.Time, today string, st
 	}
 }
 
+func isExtensionLockCapable(version string) bool {
+	v := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(version)), "v")
+	if v == "" {
+		return false
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) < 2 {
+		return false
+	}
+	var major, minor int
+	if _, err := fmt.Sscanf(parts[0], "%d", &major); err != nil {
+		return false
+	}
+	if _, err := fmt.Sscanf(parts[1], "%d", &minor); err != nil {
+		return false
+	}
+	if major > 1 {
+		return true
+	}
+	return major == 1 && minor >= 2
+}
+
 func formatMinutesShort(mins int) string {
 	if mins <= 0 {
 		return "0m"
@@ -625,6 +649,9 @@ func (t *Tracker) RecordBrowserHeartbeat(req model.BrowserHeartbeatRequest, now 
 	defer t.mu.Unlock()
 
 	t.extensionLastAt = now
+	if v := strings.TrimSpace(req.ExtensionVersion); v != "" {
+		t.extensionVersion = v
+	}
 	t.heartbeatAt = now
 	t.heartbeatBrowser = req.Browser
 	t.heartbeatFocused = req.Focused

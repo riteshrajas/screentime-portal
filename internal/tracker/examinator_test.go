@@ -170,4 +170,32 @@ func TestExaminatorRemindersAndEnforcement(t *testing.T) {
 		t.Fatalf("unexpected future/test notifications: %v", notices)
 	}
 	mu.Unlock()
+
+	// 6. Active outdated extension must NOT prevent locking Comet on chess.com when ExaminatorURL is set.
+	exURL := "https://apex-core.tailbb544f.ts.net:10000/learner"
+	if err := rm.ApplyExaminatorAction(model.ExaminatorActionRequest{
+		Action:        "configure",
+		ExaminatorURL: &exURL,
+	}, now); err != nil {
+		t.Fatalf("set examinator_url: %v", err)
+	}
+	tr.RecordBrowserHeartbeat(model.BrowserHeartbeatRequest{
+		Domain:           "chess.com",
+		Title:            "Chess.com",
+		Browser:          "comet",
+		Focused:          true,
+		ExtensionVersion: "1.1.1",
+	}, now.Add(10*time.Minute))
+	lockedBefore := 0
+	mu.Lock()
+	lockedBefore = lockedCount
+	mu.Unlock()
+	tr.enforceExaminatorIfNeeded(now.Add(10*time.Minute), "comet.exe", "Comet", "Chess.com", "chess.com", true)
+	time.Sleep(30 * time.Millisecond)
+	mu.Lock()
+	if lockedCount != lockedBefore+1 {
+		mu.Unlock()
+		t.Fatalf("expected lockScreenFn called for Comet (chess.com), got before=%d after=%d", lockedBefore, lockedCount)
+	}
+	mu.Unlock()
 }

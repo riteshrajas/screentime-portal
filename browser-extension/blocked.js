@@ -1,9 +1,15 @@
 const PORTAL_URL = "http://localhost:8787";
+const PIN_UNLOCK_ENDPOINT = "http://127.0.0.1:8787/api/examinator/pin-unlock";
 
 const headingEl = document.getElementById("blocked-heading");
 const reasonEl = document.getElementById("blocked-reason");
 const domainEl = document.getElementById("blocked-domain");
 const ruleEl = document.getElementById("blocked-rule");
+const pinUnlockBox = document.getElementById("pin-unlock-box");
+const pinUnlockForm = document.getElementById("pin-unlock-form");
+const pinInput = document.getElementById("pin-input");
+const pinSubmitBtn = document.getElementById("pin-submit-btn");
+const pinFeedback = document.getElementById("pin-feedback");
 const homeBtn = document.getElementById("home-btn");
 const backBtn = document.getElementById("back-btn");
 const portalBtn = document.getElementById("portal-btn");
@@ -28,7 +34,58 @@ function initBlockedNotice() {
   const domain = (params.get("domain") || "").trim();
   const reason = (params.get("reason") || "").trim();
   const rule = (params.get("rule") || "").trim();
+  const ruleId = (params.get("rule_id") || "").trim();
   const homeUrl = sanitizeSafeHttpUrl(params.get("home") || "");
+  const returnUrl = sanitizeSafeHttpUrl(params.get("return") || "");
+
+  if (pinUnlockBox && pinUnlockForm && pinInput && pinSubmitBtn && pinFeedback) {
+    const isExaminatorLock = ruleId === "examinator-lock" || rule.toLowerCase().includes("examinator");
+    pinUnlockBox.hidden = !isExaminatorLock;
+    if (isExaminatorLock) {
+      pinUnlockForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const pin = String(pinInput.value || "").trim();
+        if (!pin) {
+          pinFeedback.className = "pin-feedback";
+          pinFeedback.textContent = "Enter the parent PIN first.";
+          return;
+        }
+        pinSubmitBtn.disabled = true;
+        pinFeedback.className = "pin-feedback";
+        pinFeedback.textContent = "Checking PIN...";
+        try {
+          const resp = await fetch(PIN_UNLOCK_ENDPOINT, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pin, minutes: 30 })
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            pinFeedback.className = "pin-feedback";
+            pinFeedback.textContent = data.error || "PIN rejected.";
+            pinSubmitBtn.disabled = false;
+            return;
+          }
+          pinFeedback.className = "pin-feedback is-ok";
+          pinFeedback.textContent = "Unlocked for 30 minutes. Redirecting...";
+          if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+            await new Promise((resolve) => {
+              chrome.runtime.sendMessage({ type: "GET_RULES", force: true }, () => {
+                void chrome.runtime?.lastError;
+                resolve();
+              });
+            });
+          }
+          const dest = returnUrl || homeUrl || PORTAL_URL;
+          window.location.assign(dest);
+        } catch {
+          pinFeedback.className = "pin-feedback";
+          pinFeedback.textContent = "Could not reach ScreenTime Portal on 127.0.0.1:8787.";
+          pinSubmitBtn.disabled = false;
+        }
+      });
+    }
+  }
 
   if (rule.toLowerCase().includes("shorts")) {
     headingEl.textContent = "YouTube Shorts is restricted";

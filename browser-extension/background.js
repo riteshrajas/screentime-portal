@@ -337,11 +337,8 @@ function evaluateUrlAgainstRules(rawUrl, rules) {
     return allowResult("");
   }
 
-  // 1. Never block non-http(s), localhost, loopback, Tailscale IPs, or *.ts.net.
+  // 1. Never block non-http(s) or loopback/portal access.
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return allowResult("");
-  }
-  if (isNeverBlockedHost(parsed.hostname)) {
     return allowResult("");
   }
 
@@ -356,10 +353,13 @@ function evaluateUrlAgainstRules(rawUrl, rules) {
 
   const pathname = parsed.pathname || "/";
   const youtubeHomeAllowed = isYoutubeHomeAllowed(rules);
+  const isPortalLocal =
+    (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "::1" || parsed.hostname === "[::1]") ||
+    (parsed.port === "8787" && isNeverBlockedHost(parsed.hostname));
 
-  // 1b. Examinator Daily Allowance lock: block external browsing until questions are earned
-  // (while keeping Examinator's own URL accessible if configured).
-  if (rules.examinator && rules.examinator.locked === true) {
+  // 1b. Examinator Daily Allowance lock: block EVERY website except Examinator URL & Portal itself
+  // until questions are earned or a 30-minute parent PIN override is active.
+  if (!isPortalLocal && rules.examinator && rules.examinator.locked === true) {
     let examinatorHome = "";
     let examinatorHost = "";
     if (typeof rules.examinator.examinator_url === "string" && rules.examinator.examinator_url.trim()) {
@@ -384,12 +384,18 @@ function evaluateUrlAgainstRules(rawUrl, rules) {
       domain,
       reason:
         earnedMin === 0
-          ? `Complete Examinator (${qEarned}/${qMax} questions) to unlock screen time for today.`
-          : `Today's earned screen time from Examinator (${qEarned}/${qMax} questions) has run out.`,
+          ? `Complete Examinator (${qEarned}/${qMax} questions) to unlock screen time for today, or enter the parent PIN for a 30-minute override.`
+          : `Today's earned screen time from Examinator (${qEarned}/${qMax} questions) has run out. Enter the parent PIN for a 30-minute override.`,
       rule: "Examinator Allowance",
       ruleId: "examinator-lock",
-      home: examinatorHome
+      home: examinatorHome,
+      returnUrl: rawUrl
     };
+  }
+
+  // Non-Examinator rules continue to leave Tailscale/loopback hosts reachable.
+  if (isNeverBlockedHost(parsed.hostname)) {
+    return allowResult(domain);
   }
 
   // 2. Check block_youtube_shorts & blocked url_rules FIRST (even if youtube.com is allowed).
@@ -498,7 +504,8 @@ function rulesSignature(rules) {
           locked: Boolean(rules.examinator.locked),
           examinator_url: String(rules.examinator.examinator_url || ""),
           questions_earned: Number(rules.examinator.questions_earned) || 0,
-          earned_minutes: Number(rules.examinator.earned_minutes) || 0
+          earned_minutes: Number(rules.examinator.earned_minutes) || 0,
+          temp_unlock_until: String(rules.examinator.temp_unlock_until || "")
         }
       : null
   });
@@ -686,8 +693,14 @@ function buildBlockedPageUrl(evalResult) {
   if (evalResult.rule) {
     params.set("rule", evalResult.rule);
   }
+  if (evalResult.ruleId) {
+    params.set("rule_id", evalResult.ruleId);
+  }
   if (evalResult.home) {
     params.set("home", evalResult.home);
+  }
+  if (evalResult.returnUrl) {
+    params.set("return", evalResult.returnUrl);
   }
   return `${base}?${params.toString()}`;
 }
@@ -911,7 +924,11 @@ async function sendHeartbeat(reason = "event", force = false) {
         domain,
         title,
         browser,
-        focused
+        focused,
+        extension_version:
+          typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getManifest
+            ? String(chrome.runtime.getManifest().version || "")
+            : ""
       }),
       signal: controller.signal
     });

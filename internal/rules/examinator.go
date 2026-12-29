@@ -268,14 +268,20 @@ func (m *Manager) IsExaminatorExempt(appName, procName, winTitle, domain string,
 	}
 
 	if cfg.ExaminatorURL != "" {
+		exHost := ""
 		if u, err := url.Parse(cfg.ExaminatorURL); err == nil {
-			exHost := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(u.Hostname())), "www.")
-			if exHost != "" && domainMatches(domain, exHost) {
-				return true
-			}
+			exHost = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(u.Hostname())), "www.")
 		}
-		// When a web Examinator URL is set and the browser extension is active,
-		// the extension restricts tabs to Examinator only so the browser stays usable.
+		if exHost != "" && domainMatches(domain, exHost) {
+			return true
+		}
+		// Never exempt a browser when a concrete non-Examinator domain is active
+		// (even if the extension is running — prevents bypass via outdated/Incognito profiles).
+		if isBrowser && domain != "" {
+			return false
+		}
+		// When domain is empty (e.g., blank new tab / switching to Examinator),
+		// allow only if a lock-capable extension heartbeat is active.
 		if isBrowser && extensionActive {
 			return true
 		}
@@ -359,8 +365,15 @@ func (m *Manager) buildExaminatorStatusLocked(usedSecondsByApp map[string]int, n
 		remSec = 0
 	}
 
+	tempUnlockRemSec := 0
+	var tempUnlockUntil time.Time
+	if !st.TempUnlockUntil.IsZero() && st.TempUnlockUntil.After(now) {
+		tempUnlockUntil = st.TempUnlockUntil.UTC()
+		tempUnlockRemSec = int(math.Ceil(st.TempUnlockUntil.Sub(now).Seconds()))
+	}
+
 	enforcementActive := m.cfg.EnforcementEnabled && cfg.Enabled
-	locked := enforcementActive && !st.UnlockedToday && remSec <= 0
+	locked := enforcementActive && !st.UnlockedToday && tempUnlockRemSec <= 0 && remSec <= 0
 
 	exemptCopy := make([]string, len(cfg.ExemptApps))
 	copy(exemptCopy, cfg.ExemptApps)
@@ -406,8 +419,10 @@ func (m *Manager) buildExaminatorStatusLocked(usedSecondsByApp map[string]int, n
 		UsedSeconds:             usedSec,
 		UsedMinutes:             math.Round(float64(usedSec)/60.0*10) / 10,
 		RemainingSeconds:        remSec,
-		UnlockedToday:           st.UnlockedToday,
-		Tomorrow:                tomorrow,
+		UnlockedToday:              st.UnlockedToday,
+		TempUnlockUntil:            tempUnlockUntil,
+		TempUnlockRemainingSeconds: tempUnlockRemSec,
+		Tomorrow:                   tomorrow,
 		Upcoming:                upcoming,
 		LockAction:              cfg.LockAction,
 		ExaminatorURL:           cfg.ExaminatorURL,
@@ -886,8 +901,19 @@ func (m *Manager) ApplyExaminatorAction(req model.ExaminatorActionRequest, now t
 
 	case "unlock_today":
 		m.cfg.ExaminatorState.UnlockedToday = true
+		m.cfg.ExaminatorState.TempUnlockUntil = time.Time{}
+	case "unlock_temp":
+		mins := 30
+		if req.TempUnlockMinutes != nil && *req.TempUnlockMinutes > 0 {
+			mins = *req.TempUnlockMinutes
+		}
+		if mins > 180 {
+			return fmt.Errorf("temp_unlock_minutes must be between 1 and 180")
+		}
+		m.cfg.ExaminatorState.TempUnlockUntil = now.Add(time.Duration(mins) * time.Minute).UTC()
 	case "relock_today":
 		m.cfg.ExaminatorState.UnlockedToday = false
+		m.cfg.ExaminatorState.TempUnlockUntil = time.Time{}
 	case "reset_today":
 		targetDate, err := resolveExaminatorTargetDate(req.TargetDate, now)
 		if err != nil {
